@@ -1,0 +1,115 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which versions match a requirement such as `>=1.2.3, <1.8`. The standard doesn't define requirements. These are the
+-- rules of the Rust crate, which Cargo uses.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, nat_cmp, text_eq
+from Rattle.semver.specs.Grammar use is_empty
+from Rattle.semver.specs.Precedence use pre_release_cmp
+from Rattle.semver.types use Version, req-Comparator as Comparator, req-Op as Op
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev Ver : Type 0
+Ver = Version (List ℕ) (List ℕ)
+
+abbrev Cmp : Type 0
+Cmp = Comparator (List ℕ)
+
+abbrev pub is_some : Option ℕ → Bool
+is_some (some _) = true
+is_some none = false
+
+-- A comparator gives one, two or three numbers, and it can give a pre-release only after three.
+abbrev pub is_partial : (minor patch : Option ℕ) (pre : List ℕ) → Bool
+is_partial minor patch pre = (is_some minor || not (is_some patch)) && (is_some patch || is_empty pre)
+
+-- ---- One comparator
+
+abbrev part_cmp : ℕ → Option ℕ → Ordering
+part_cmp _ none = Equal
+part_cmp n (some m) = nat_cmp n m
+
+-- The version's numbers against those that the comparator gives. The first two that differ decide.
+abbrev pub numbers_cmp : Ver → Cmp → Ordering
+numbers_cmp v c = and_then (nat_cmp v.major c.major) (and_then (part_cmp v.minor c.minor) (part_cmp v.patch c.patch))
+
+-- If the comparator gives all three, this is the precedence.
+abbrev pub against : Ver → Cmp → Ordering
+against v c = and_then (numbers_cmp v c) (cond (is_some c.patch) (pre_release_cmp v.pre c.pre) Equal)
+
+abbrev pub is_below : Ordering → Bool
+is_below Less = true
+is_below Equal = false
+is_below Greater = false
+
+abbrev pub is_above : Ordering → Bool
+is_above Less = false
+is_above Equal = false
+is_above Greater = true
+
+-- A number that the comparator leaves out fits any.
+abbrev pub fits : ℕ → Option ℕ → Bool
+fits _ none = true
+fits n (some m) = eqb n m
+
+abbrev pub is_positive : Option ℕ → Bool
+is_positive none = false
+is_positive (some m) = ltb 0 m
+
+-- `=`: all that the comparator gives is the same, and so a version with a pre-release needs one that gives it.
+abbrev pub is_same : Ver → Cmp → Bool
+is_same v c = eqb v.major c.major && (fits v.minor c.minor && (fits v.patch c.patch && text_eq v.pre c.pre))
+
+-- `~` lets the patch increase.
+abbrev pub in_tilde : Ver → Cmp → Bool
+in_tilde v c =
+    eqb v.major c.major &&
+        (fits v.minor c.minor && (not (is_below (against v c)) && (is_some c.patch || is_empty v.pre)))
+
+-- `^` lets what is right of the first number that isn't zero increase.
+abbrev pub in_caret : Ver → Cmp → Bool
+in_caret v c =
+    eqb v.major c.major
+      && (not (is_below (against v c))
+        && (ltb 0 c.major || (fits v.minor c.minor && (is_positive c.minor || fits v.patch c.patch))))
+
+abbrev pub satisfies : Ver → Cmp → Bool
+satisfies v c = by_op c.op
+  where
+    by_op : Op → Bool
+    by_op Op.Exact = is_same v c
+    by_op Op.Greater = is_above (against v c)
+    by_op Op.GreaterEq = is_same v c || is_above (against v c)
+    by_op Op.Less = is_below (against v c)
+    by_op Op.LessEq = is_same v c || is_below (against v c)
+    by_op Op.Tilde = in_tilde v c
+    by_op Op.Caret = in_caret v c
+    by_op Op.Wildcard = is_same v c
+
+-- ---- A whole requirement
+
+abbrev is_number : ℕ → Option ℕ → Bool
+is_number _ none = false
+is_number n (some m) = eqb n m
+
+-- The comparator has a pre-release of the same three numbers.
+abbrev pub opts_in : Ver → Cmp → Bool
+opts_in v c =
+    eqb v.major c.major && (is_number v.minor c.minor && (is_number v.patch c.patch && not (is_empty c.pre)))
+
+abbrev pub every : (Cmp → Bool) → List Cmp → Bool
+every _ [] = true
+every is (c ∷ rest) = is c && every is rest
+
+abbrev pub some_one : (Cmp → Bool) → List Cmp → Bool
+some_one _ [] = false
+some_one is (c ∷ rest) = is c || some_one is rest
+
+-- The version satisfies each comparator. If it has a pre-release, then at least one of them opts in to it.
+abbrev pub matches : Ver → List Cmp → Bool
+matches v comparators = every (satisfies v) comparators && (is_empty v.pre || some_one (opts_in v) comparators)

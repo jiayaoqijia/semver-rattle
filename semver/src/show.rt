@@ -1,0 +1,183 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writing versions and requirements as text.
+
+use crate::{BuildMetadata, Comparator, Op, Prerelease, Version, VersionReq};
+use std::fmt::{self, Alignment, Debug, Display, Formatter};
+
+ghost { from Rattle.std.specs.Fmt use exactly };
+
+/// The text of a version, by sections 2, 9 and 10 of the standard.
+fn text(version: &Version) -> String
+    ensures { result ≡ specs.text_of version.now }
+{
+    let mut text = format!("{}.{}.{}", version.major, version.minor, version.patch);
+    if !version.pre.is_empty() {
+        text.push('-');
+        text.push_str(version.pre.as_str());
+    }
+    if !version.build.is_empty() {
+        text.push('+');
+        text.push_str(version.build.as_str());
+    }
+    text
+}
+
+/// With a width, this pads the whole text, on the right by default. The proofs don't cover the padding.
+impl Display for Version {
+    ghost shows = { λ it. Some (exactly (specs.text_of it)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let text = text(self);
+        let Some(width) = f.width() else {
+            return f.write_str(text.as_str());
+        };
+        if text.len() >= width {
+            return f.write_str(text.as_str());
+        }
+        let padding = width - text.len();
+        let before = match f.align() {
+            Some(Alignment::Right) => padding,
+            Some(Alignment::Center) => padding / 2,
+            _ => 0,
+        };
+        let fill = f.fill();
+        let mut padded = String::new();
+        push_times(&mut padded, fill, before);
+        padded.push_str(text.as_str());
+        push_times(&mut padded, fill, padding - before);
+        f.write_str(padded.as_str())
+    }
+}
+
+fn push_times(text: &mut String, fill: char, times: usize) {
+    for _ in 0..times {
+        text.push(fill);
+    }
+}
+
+impl Display for Prerelease {
+    ghost shows = { λ it. Some (exactly it) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text.as_str())
+    }
+}
+
+impl Display for BuildMetadata {
+    ghost shows = { λ it. Some (exactly it) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text.as_str())
+    }
+}
+
+impl Display for VersionReq {
+    ghost shows = { λ it. Some (exactly (specs.requirement_text it.comparators)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut others = self.comparators.iter();
+        let Some(first) = others.next() else {
+            return f.write_str("*");
+        };
+        let mut text = String::new();
+        push_comparator(&mut text, first);
+        for comparator in others {
+            text.push_str(", ");
+            push_comparator(&mut text, comparator);
+        }
+        f.write_str(text.as_str())
+    }
+}
+
+impl Display for Comparator {
+    ghost shows = { λ it. Some (exactly (specs.comparator_text it)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut text = String::new();
+        push_comparator(&mut text, self);
+        f.write_str(text.as_str())
+    }
+}
+
+fn push_comparator(text: &mut String, comparator: &Comparator)
+    ensures { text.new ≡ text.old ++ specs.comparator_text comparator.now }
+{
+    text.push_str(op_text(comparator.op));
+    push_number(text, comparator.major);
+    let Some(minor) = comparator.minor else {
+        text.push_str(star(comparator.op));
+        return;
+    };
+    text.push('.');
+    push_number(text, minor);
+    let Some(patch) = comparator.patch else {
+        text.push_str(star(comparator.op));
+        return;
+    };
+    text.push('.');
+    push_number(text, patch);
+    if !comparator.pre.is_empty() {
+        text.push('-');
+        text.push_str(comparator.pre.as_str());
+    }
+}
+
+fn op_text(op: Op) -> &'static str
+    ensures { result.now ≡ specs.op_text op }
+{
+    match op {
+        Op::Exact => "=",
+        Op::Greater => ">",
+        Op::GreaterEq => ">=",
+        Op::Less => "<",
+        Op::LessEq => "<=",
+        Op::Tilde => "~",
+        Op::Caret => "^",
+        Op::Wildcard => "",
+    }
+}
+
+/// What stands for the numbers that a comparator such as `1.*` leaves out.
+fn star(op: Op) -> &'static str
+    ensures { result.now ≡ specs.star_of op }
+{
+    match op {
+        Op::Wildcard => ".*",
+        _ => "",
+    }
+}
+
+fn push_number(text: &mut String, number: u64)
+    ensures { text.new ≡ text.old ++ specs.of_natural number }
+{
+    text.push_str(format!("{}", number).as_str());
+}
+
+/// Leaves out an empty pre-release and empty build metadata.
+impl Debug for Version {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut fields = f.debug_struct("Version");
+        fields.field("major", &self.major).field("minor", &self.minor).field("patch", &self.patch);
+        if !self.pre.is_empty() {
+            fields.field("pre", &self.pre);
+        }
+        if !self.build.is_empty() {
+            fields.field("build", &self.build);
+        }
+        fields.finish()
+    }
+}
+
+impl Debug for Prerelease {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "Prerelease(\"{}\")", self)
+    }
+}
+
+impl Debug for BuildMetadata {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "BuildMetadata(\"{}\")", self)
+    }
+}

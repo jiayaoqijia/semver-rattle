@@ -1,0 +1,110 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws that Rattle asks of an order and of its `==`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Cmp use ties as equivalence
+from Rattle.core.specs.Lemmas.Traits.PartialCmp use of_equivalence, of_total
+from Rattle.core.specs.Traits.Cmp use
+    IsEquivalence, IsPartialEquivalence, IsPartialOrder, IsTotalOrder, Ordering, is_eq, text_eq
+from Rattle.core.specs.Traits.Hash use State, text
+from Rattle.semver.specs.Lemmas.Orders use
+    build_ties, build_total, pre_release_ties, pre_release_total, text_same, version_same, version_ties, version_total
+from Rattle.semver.specs.Precedence use build_cmp, pre_release_cmp, version_cmp, version_eq, version_hash
+from Rattle.semver.types use Version
+from std.Bool use Bool, true
+from std.List use List
+from std.Option use Option, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌≡◌
+
+with_ties : {A : Type 0} {eq : A → A → Bool} {cmp : A → A → Ordering}
+    → IsTotalOrder cmp
+    → ((x y : A) → eq x y ≡ is_eq (cmp x y))
+    → IsPartialOrder eq λ x y. some (cmp x y)
+with_ties {cmp = cmp} order ties =
+    subst (λ it. IsPartialOrder it λ x y. some (cmp x y)) (sym (fun_ext λ x. fun_ext λ y. ties x y)) (of_total order)
+
+same_ties : {A : Type 0} {eq : A → A → Bool} {cmp : A → A → Ordering}
+    → IsTotalOrder cmp
+    → ((x y : A) → eq x y ≡ is_eq (cmp x y))
+    → IsEquivalence eq
+same_ties order ties = subst IsEquivalence (sym (fun_ext λ x. fun_ext λ y. ties x y)) (equivalence order)
+
+-- ---- Prerelease
+
+pub order-impl-Eq-for-Prerelease-laws : IsEquivalence text_eq
+order-impl-Eq-for-Prerelease-laws = same_ties pre_release_total pre_release_ties
+
+pub order-impl-PartialEq-for-Prerelease-laws : IsPartialEquivalence text_eq
+order-impl-PartialEq-for-Prerelease-laws = of_equivalence order-impl-Eq-for-Prerelease-laws
+
+pub order-impl-Hash-for-Prerelease-respects_eq : (x y : List ℕ)
+    → text_eq x y ≡ true
+    → (state : State) → text x state ≡ text y state
+order-impl-Hash-for-Prerelease-respects_eq x y e state = ap (λ it. text it state) (text_same x y e)
+
+pub order-impl-Ord-for-Prerelease-total : IsTotalOrder pre_release_cmp
+order-impl-Ord-for-Prerelease-total = pre_release_total
+
+pub order-impl-Ord-for-Prerelease-matches_partial_cmp : (x y : List ℕ)
+    → ◌≡◌ {A = Option Ordering} (some (pre_release_cmp x y)) (some (pre_release_cmp x y))
+order-impl-Ord-for-Prerelease-matches_partial_cmp _ _ = refl
+
+pub order-impl-Ord-for-Prerelease-matches_eq : (x y : List ℕ) → text_eq x y ≡ is_eq (pre_release_cmp x y)
+order-impl-Ord-for-Prerelease-matches_eq = pre_release_ties
+
+pub order-impl-PartialOrd-for-Prerelease-laws : IsPartialOrder text_eq λ x y. some (pre_release_cmp x y)
+order-impl-PartialOrd-for-Prerelease-laws = with_ties pre_release_total pre_release_ties
+
+-- ---- BuildMetadata
+
+pub order-impl-Eq-for-BuildMetadata-laws : IsEquivalence text_eq
+order-impl-Eq-for-BuildMetadata-laws = same_ties build_total build_ties
+
+pub order-impl-PartialEq-for-BuildMetadata-laws : IsPartialEquivalence text_eq
+order-impl-PartialEq-for-BuildMetadata-laws = of_equivalence order-impl-Eq-for-BuildMetadata-laws
+
+pub order-impl-Hash-for-BuildMetadata-respects_eq : (x y : List ℕ)
+    → text_eq x y ≡ true
+    → (state : State) → text x state ≡ text y state
+order-impl-Hash-for-BuildMetadata-respects_eq x y e state = ap (λ it. text it state) (text_same x y e)
+
+pub order-impl-Ord-for-BuildMetadata-total : IsTotalOrder build_cmp
+order-impl-Ord-for-BuildMetadata-total = build_total
+
+pub order-impl-Ord-for-BuildMetadata-matches_partial_cmp : (x y : List ℕ)
+    → ◌≡◌ {A = Option Ordering} (some (build_cmp x y)) (some (build_cmp x y))
+order-impl-Ord-for-BuildMetadata-matches_partial_cmp _ _ = refl
+
+pub order-impl-Ord-for-BuildMetadata-matches_eq : (x y : List ℕ) → text_eq x y ≡ is_eq (build_cmp x y)
+order-impl-Ord-for-BuildMetadata-matches_eq = build_ties
+
+pub order-impl-PartialOrd-for-BuildMetadata-laws : IsPartialOrder text_eq λ x y. some (build_cmp x y)
+order-impl-PartialOrd-for-BuildMetadata-laws = with_ties build_total build_ties
+
+-- ---- Version
+
+pub order-impl-Eq-for-Version-laws : IsEquivalence version_eq
+order-impl-Eq-for-Version-laws = same_ties version_total version_ties
+
+pub order-impl-PartialEq-for-Version-laws : IsPartialEquivalence version_eq
+order-impl-PartialEq-for-Version-laws = of_equivalence order-impl-Eq-for-Version-laws
+
+pub order-impl-Hash-for-Version-respects_eq : (x y : Version (List ℕ) (List ℕ))
+    → version_eq x y ≡ true
+    → (state : State) → version_hash x state ≡ version_hash y state
+order-impl-Hash-for-Version-respects_eq x y e state = ap (λ it. version_hash it state) (version_same x y e)
+
+pub order-impl-Ord-for-Version-total : IsTotalOrder version_cmp
+order-impl-Ord-for-Version-total = version_total
+
+pub order-impl-Ord-for-Version-matches_partial_cmp : (x y : Version (List ℕ) (List ℕ))
+    → ◌≡◌ {A = Option Ordering} (some (version_cmp x y)) (some (version_cmp x y))
+order-impl-Ord-for-Version-matches_partial_cmp _ _ = refl
+
+pub order-impl-Ord-for-Version-matches_eq : (x y : Version (List ℕ) (List ℕ)) → version_eq x y ≡ is_eq (version_cmp x y)
+order-impl-Ord-for-Version-matches_eq = version_ties
+
+pub order-impl-PartialOrd-for-Version-laws : IsPartialOrder version_eq λ x y. some (version_cmp x y)
+order-impl-PartialOrd-for-Version-laws = with_ties version_total version_ties

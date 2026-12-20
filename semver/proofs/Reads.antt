@@ -1,0 +1,352 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What is read at the start of a text can be only one thing, and the text of a version is read part by part.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use value_grows
+from Rattle.core.specs.Numbers.Decimal use of_natural, value_after
+from Rattle.semver.specs.Grammar use all, dot, has_leading_zero, hyphen, is_digit, is_empty, plus
+from Rattle.semver.specs.Lemmas.Digits use canonical, natural_canonical, natural_digits, natural_value
+from Rattle.semver.specs.Lemmas.Reading use
+    build_part, build_starts, cut_number, cut_part, minor_on, patch_on, pre_release_part, tail_of, tail_starts
+from Rattle.semver.specs.Lemmas.Runs use all-both, front-joined
+from Rattle.semver.specs.Parts use IsAfter, IsMarked, IsNumber, IsPart, IsVersion, allows
+from Rattle.semver.specs.Scanning use behind, front, is_part, starts
+from Rattle.semver.specs.Text use marked
+from Rattle.semver.types use Version
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, append-nil, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers
+
+pub front_number : (text : List ℕ) (it : ℕ × RefValue (List ℕ))
+    → IsNumber text it
+    → (front is_digit text ≡ of_natural it.0) × (behind is_digit text ≡ it.1.now)
+front_number text it h =
+    let cut = cut_number it.0 it.1.now h.1 in
+    (ap (front is_digit) h.0 ∙ cut.0, ap (behind is_digit) h.0 ∙ cut.1)
+
+pub one_number : (text : List ℕ) (it other : ℕ × RefValue (List ℕ))
+    → IsNumber text it
+    → IsNumber text other
+    → (it.0 ≡ other.0) × (it.1.now ≡ other.1.now)
+one_number text it other h k =
+    let one = front_number text it h in
+    let two = front_number text other k in
+    (sym (natural_value it.0) ∙ ap (value_after 0) (sym one.0 ∙ two.0) ∙ natural_value other.0, sym one.1 ∙ two.1)
+
+pub value-joined : (earlier : ℕ) (xs ys : List ℕ)
+    → value_after earlier (xs ++ ys) ≡ value_after (value_after earlier xs) ys
+value-joined _ [] _ = refl
+value-joined earlier (x ∷ xs) ys = value-joined (earlier * 10 + (x - 48)) xs ys
+
+pub no_digit : (text : List ℕ) (it : ℕ × RefValue (List ℕ)) → starts is_digit text ≡ false → IsNumber text it → ⊥
+no_digit text it none h = go (of_natural it.0) (natural_canonical it.0).0 (natural_digits it.0) h.0
+  where
+    go : (digits : List ℕ) → is_empty digits ≡ false → all is_digit digits ≡ true → text ≡ digits ++ it.1.now → ⊥
+    go [] e _ _ = absurd (grind only e)
+    go (_ ∷ _) _ k e = absurd (grind only (k, ap (starts is_digit) e, none))
+
+-- The digits so far, then one more, then the others.
+long_front : (text run : List ℕ) (c : ℕ) (rest : List ℕ)
+    → text ≡ run ++ (c ∷ rest)
+    → all is_digit run ≡ true
+    → is_digit c ≡ true
+    → front is_digit text ≡ run ++ (c ∷ front is_digit rest)
+long_front text run c rest e h k =
+    ap (front is_digit) e ∙ front-joined is_digit run (c ∷ rest) h ∙ ap (λ it. run ++ it) (grind only k)
+
+pub zero_is_whole : (run : List ℕ)
+    → all is_digit run ≡ true
+    → is_empty run ≡ false
+    → has_leading_zero run ≡ false
+    → value_after 0 run ≡ 0
+    → run ≡ [ 48 ]
+zero_is_whole [] _ h _ _ = absurd (grind only h)
+zero_is_whole (c ∷ rest) digits _ short zero = go rest (grind only digits) short zero
+  where
+    go : (rest : List ℕ) → all is_digit rest ≡ true → has_leading_zero (c ∷ rest) ≡ false
+        → value_after 0 (c ∷ rest) ≡ 0
+        → c ∷ rest ≡ [ 48 ]
+    go [] _ _ e = let is : is_digit c ≡ true = grind only digits in grind only (is, e)
+    go (d ∷ others) k short e =
+        let is : is_digit c ≡ true = grind only digits in
+        let low = value_grows (0 * 10 + (c - 48)) (d ∷ others) in
+        absurd (grind only (is, low, e, k, short))
+
+pub zero_first : (text run : List ℕ) (c : ℕ) (rest : List ℕ) (it : ℕ × RefValue (List ℕ))
+    → text ≡ run ++ (c ∷ rest)
+    → run ≡ [ 48 ]
+    → is_digit c ≡ true
+    → IsNumber text it
+    → ⊥
+zero_first text run c rest it e zero k h =
+    let digits : front is_digit text ≡ 48 ∷ (c ∷ front is_digit rest) =
+      long_front text run c rest e (ap (all is_digit) zero) k ∙ ap (λ it. it ++ (c ∷ front is_digit rest)) zero in
+    let same : of_natural it.0 ≡ 48 ∷ (c ∷ front is_digit rest) = sym (front_number text it h).0 ∙ digits in
+    let good = sym (ap has_leading_zero same) ∙ (natural_canonical it.0).1 in
+    let others = sym (ap (all is_digit) same) ∙ natural_digits it.0 in
+    absurd (grind only (good, others))
+
+pub too_large : (text run : List ℕ) (c : ℕ) (rest : List ℕ) (it : ℕ × RefValue (List ℕ))
+    → text ≡ run ++ (c ∷ rest)
+    → all is_digit run ≡ true
+    → is_digit c ≡ true
+    → 2 ^ 64 ≤ value_after 0 run * 10 + (c - 48)
+    → IsNumber text it
+    → ⊥
+too_large text run c rest it e all_run k large h =
+    let digits : of_natural it.0 ≡ run ++ (c ∷ front is_digit rest) =
+      sym (front_number text it h).0 ∙ long_front text run c rest e all_run k in
+    let value : it.0 ≡ value_after (value_after 0 run * 10 + (c - 48)) (front is_digit rest) =
+      sym (natural_value it.0) ∙ ap (value_after 0) digits ∙ value-joined 0 run (c ∷ front is_digit rest) in
+    let low = value_grows (value_after 0 run * 10 + (c - 48)) (front is_digit rest) in
+    omega only (h.2, value, low, large)
+
+pub number_found : (text run rest : List ℕ)
+    → text ≡ run ++ rest
+    → all is_digit run ≡ true
+    → is_empty run ≡ false
+    → has_leading_zero run ≡ false
+    → text ≡ of_natural (value_after 0 run) ++ rest
+number_found text run rest e h k short = e ∙ ap (λ it. it ++ rest) (sym (canonical run h k short))
+
+pub longer : (run : List ℕ) (c : ℕ)
+    → all is_digit run ≡ true
+    → is_digit c ≡ true
+    → has_leading_zero run ≡ false
+    → (is_empty run ≡ false → value_after 0 run ≢ 0)
+    → (all is_digit (run ++ [ c ]) ≡ true)
+      × (has_leading_zero (run ++ [ c ]) ≡ false)
+      × (value_after 0 (run ++ [ c ]) ≡ value_after 0 run * 10 + (c - 48))
+longer run c h k short some =
+    (all-both is_digit run [ c ] ∙ grind only (h, k), go run h short some, value-joined 0 run [ c ])
+  where
+    go : (run : List ℕ) → all is_digit run ≡ true → has_leading_zero run ≡ false
+        → (is_empty run ≡ false → value_after 0 run ≢ 0)
+        → has_leading_zero (run ++ [ c ]) ≡ false
+    go [] _ _ _ = grind
+    go (d ∷ []) h _ some = let first : 0 * 10 + (d - 48) ≢ 0 = some refl in grind only first
+    go (d ∷ e ∷ rest) h short _ = grind only (h, short)
+
+-- ---- Parts
+
+allowed_characters : (is_pre : Bool) (part : List ℕ) → allows is_pre part ≡ true → all is_part part ≡ true
+allowed_characters _ [] _ = refl
+allowed_characters true (c ∷ rest) h = pre_release_part (c ∷ rest) (grind only h)
+allowed_characters false (c ∷ rest) h = build_part (c ∷ rest) (grind only h)
+
+pub front_part : (is_pre : Bool) (text : List ℕ) (it : RefValue (List ℕ) × RefValue (List ℕ))
+    → IsPart is_pre text it
+    → (front is_part text ≡ it.0.now) × (behind is_part text ≡ it.1.now)
+front_part is_pre text it h =
+    let cut = cut_part it.0.now it.1.now (allowed_characters is_pre it.0.now h.2) h.1 in
+    (ap (front is_part) h.0 ∙ cut.0, ap (behind is_part) h.0 ∙ cut.1)
+
+pub one_part : (is_pre : Bool) (text : List ℕ) (it other : RefValue (List ℕ) × RefValue (List ℕ))
+    → IsPart is_pre text it
+    → IsPart is_pre text other
+    → (it.0.now ≡ other.0.now) × (it.1.now ≡ other.1.now)
+one_part is_pre text it other h k =
+    let one = front_part is_pre text it h in
+    let two = front_part is_pre text other k in
+    (sym one.0 ∙ two.0, sym one.1 ∙ two.1)
+
+-- A whole text that is allowed is a part with nothing after it.
+pub whole_part : (is_pre : Bool) (text : List ℕ) (it : RefValue (List ℕ))
+    → (it.now ≡ text) × (allows is_pre it.now ≡ true)
+    → (parts : RefValue (List ℕ) × RefValue (List ℕ)) × IsPart is_pre text parts × (parts.1.now ≡ [])
+whole_part is_pre text it h = ((it, record { now = [] }), (sym h.0 ∙ sym (append-nil it.now), refl, h.1), refl)
+
+-- After its mark, a part that isn't empty is read like any other.
+pub inner_part : (is_pre : Bool) (mark : ℕ) (text rest : List ℕ) (it : RefValue (List ℕ) × RefValue (List ℕ))
+    → text ≡ mark ∷ rest
+    → IsMarked is_pre mark text it
+    → (it.0.now ≢ []) × IsPart is_pre rest it
+inner_part is_pre mark text rest (part, left) e (same, ends, good) = go part.now same ends good
+  where
+    go : (it : List ℕ) → text ≡ marked mark it ++ left.now
+        → cond (is_empty it) (starts (eqb mark) left.now) (starts is_part left.now) ≡ false
+        → allows is_pre it ≡ true
+        → (it ≢ []) × ((rest ≡ it ++ left.now) × (starts is_part left.now ≡ false) × (allows is_pre it ≡ true))
+    go [] same ends _ =
+        let first : starts (eqb mark) left.now ≡ true = ap (starts (eqb mark)) (sym same ∙ e) ∙ grind in
+        absurd (grind only (first, ends))
+    go (c ∷ others) same ends good = ((λ none. cc only none), (cc only (sym e ∙ same), ends, good))
+
+pub marked_found : (is_pre : Bool) (mark : ℕ) (text rest : List ℕ) (it : RefValue (List ℕ) × RefValue (List ℕ))
+    → text ≡ mark ∷ rest
+    → is_empty it.0.now ≡ false
+    → IsPart is_pre rest it
+    → IsMarked is_pre mark text it
+marked_found is_pre mark text rest (part, left) e some (same, ends, good) = go part.now some same good
+  where
+    go : (it : List ℕ) → is_empty it ≡ false → rest ≡ it ++ left.now → allows is_pre it ≡ true
+        → (text ≡ marked mark it ++ left.now)
+          × (cond (is_empty it) (starts (eqb mark) left.now) (starts is_part left.now) ≡ false)
+          × (allows is_pre it ≡ true)
+    go [] some _ _ = absurd (grind only some)
+    go (c ∷ others) _ same good = (e ∙ ap (λ it. mark ∷ it) same, ends, good)
+
+pub unmarked : (is_pre : Bool) (mark : ℕ) (text : List ℕ) (it : RefValue (List ℕ) × RefValue (List ℕ))
+    → starts (eqb mark) text ≡ false
+    → IsMarked is_pre mark text it
+    → (it.0.now ≡ []) × (it.1.now ≡ text)
+unmarked is_pre mark text (part, left) none (same, _, _) = go part.now same
+  where
+    go : (it : List ℕ) → text ≡ marked mark it ++ left.now → (it ≡ []) × (left.now ≡ text)
+    go [] same = (refl, sym same)
+    go (_ ∷ _) same = absurd (grind only (none, ap (starts (eqb mark)) same))
+
+pub one_marked : (is_pre : Bool) (mark : ℕ) (text : List ℕ) (it other : RefValue (List ℕ) × RefValue (List ℕ))
+    → IsMarked is_pre mark text it
+    → IsMarked is_pre mark text other
+    → (it.0.now ≡ other.0.now) × (it.1.now ≡ other.1.now)
+one_marked is_pre mark [] it other h k =
+    let one = unmarked is_pre mark [] it refl h in
+    let two = unmarked is_pre mark [] other refl k in
+    (one.0 ∙ sym two.0, one.1 ∙ sym two.1)
+one_marked is_pre mark (c ∷ rest) it other h k = go (eqb mark c) refl
+  where
+    go : (b : Bool) → eqb mark c ≡ b → (it.0.now ≡ other.0.now) × (it.1.now ≡ other.1.now)
+    go true e =
+        let same : mark ≡ c = grind only e in
+        let text : c ∷ rest ≡ mark ∷ rest = cc only same in
+        one_part is_pre rest it other (inner_part is_pre mark (c ∷ rest) rest it text h).1
+          (inner_part is_pre mark (c ∷ rest) rest other text k).1
+    go false e =
+        let one = unmarked is_pre mark (c ∷ rest) it e h in
+        let two = unmarked is_pre mark (c ∷ rest) other e k in
+        (one.0 ∙ sym two.0, one.1 ∙ sym two.1)
+
+-- ---- Versions
+
+abbrev pub View : Type 0
+View = RefValue (List ℕ)
+
+abbrev pub at : List ℕ → View
+at text = record { now = text }
+
+mod _ (text : List ℕ) (v : Version (List ℕ) (List ℕ)) (h : IsVersion text v) where
+  pub major_there : IsNumber text (v.major, at (dot ∷ minor_on v))
+  major_there = (sym h.0, refl, h.2)
+
+  pub minor_there : IsNumber (minor_on v) (v.minor, at (dot ∷ patch_on v))
+  minor_there = (refl, refl, h.3)
+
+  pub patch_there : IsNumber (patch_on v) (v.patch, at (tail_of v))
+  patch_there = (refl, tail_starts v, h.4)
+
+  pub pre_there : IsMarked true hyphen (tail_of v) (at v.pre, at (marked plus v.build))
+  pre_there = (refl, ends v.pre v.build, grind only h.1)
+    where
+      ends : (pre build : List ℕ)
+          → cond (is_empty pre) (starts (eqb hyphen) (marked plus build)) (starts is_part (marked plus build)) ≡ false
+      ends [] [] = refl
+      ends [] (_ ∷ _) = refl
+      ends (_ ∷ _) build = build_starts build
+
+  pub build_there : IsMarked false plus (marked plus v.build) (at v.build, at [])
+  build_there = (sym (append-nil (marked plus v.build)), ends v.build, grind only h.1)
+    where
+      ends : (build : List ℕ) → cond (is_empty build) (starts (eqb plus) []) (starts is_part []) ≡ false
+      ends [] = refl
+      ends (_ ∷ _) = refl
+
+  -- What is left of the text after each part that was read.
+  pub after_major : (it : ℕ × View) → IsNumber text it → it.1.now ≡ dot ∷ minor_on v
+  after_major it k = (one_number text it (v.major, at (dot ∷ minor_on v)) k major_there).1
+
+  pub after_first_dot : (it : ℕ × View) (rest : View) → IsNumber text it → IsAfter dot it.1.now rest
+      → rest.now ≡ minor_on v
+  after_first_dot it rest k e = cc only (sym e ∙ after_major it k)
+
+  pub after_minor : (rest : View) (it : ℕ × View) → rest.now ≡ minor_on v → IsNumber rest.now it
+      → it.1.now ≡ dot ∷ patch_on v
+  after_minor rest it e k =
+      (one_number (minor_on v) it (v.minor, at (dot ∷ patch_on v)) (subst (λ text. IsNumber text it) e k) minor_there).1
+
+  pub after_second_dot : (rest rest' : View) (it : ℕ × View)
+      → rest.now ≡ minor_on v
+      → IsNumber rest.now it
+      → IsAfter dot it.1.now rest'
+      → rest'.now ≡ patch_on v
+  after_second_dot rest rest' it e k e' = cc only (sym e' ∙ after_minor rest it e k)
+
+  pub after_patch : (rest : View) (it : ℕ × View) → rest.now ≡ patch_on v → IsNumber rest.now it → it.1.now ≡ tail_of v
+  after_patch rest it e k =
+      (one_number (patch_on v) it (v.patch, at (tail_of v)) (subst (λ text. IsNumber text it) e k) patch_there).1
+
+  pub after_pre : (rest : View) (it : View × View) → rest.now ≡ tail_of v → IsMarked true hyphen rest.now it
+      → it.1.now ≡ marked plus v.build
+  after_pre rest it e k =
+      (one_marked true hyphen (tail_of v) it (at v.pre, at (marked plus v.build))
+        (subst (λ text. IsMarked true hyphen text it) e k) pre_there).1
+
+  pub after_build : (rest : View) (it : View × View) → rest.now ≡ marked plus v.build → IsMarked false plus rest.now it
+      → it.1.now ≡ []
+  after_build rest it e k =
+      (one_marked false plus (marked plus v.build) it (at v.build, at [])
+        (subst (λ text. IsMarked false plus text it) e k) build_there).1
+
+-- The parts make up a version, if nothing is left.
+pub version_found : (text : List ℕ) (major minor patch : ℕ × View) (dot_1 dot_2 : View) (pre build : View × View)
+    → IsNumber text major
+    → IsAfter dot major.1.now dot_1
+    → IsNumber dot_1.now minor
+    → IsAfter dot minor.1.now dot_2
+    → IsNumber dot_2.now patch
+    → IsMarked true hyphen patch.1.now pre
+    → IsMarked false plus pre.1.now build
+    → build.1.now ≡ []
+    → IsVersion text
+      (record { major = major.0; minor = minor.0; patch = patch.0; pre = pre.0.now; build = build.0.now })
+version_found text major minor patch dot_1 dot_2 pre build h1 e1 h2 e2 h3 h4 h5 none =
+    let last : pre.1.now ≡ marked plus build.0.now =
+      h5.0 ∙ ap (λ it. marked plus build.0.now ++ it) none ∙ append-nil (marked plus build.0.now) in
+    let tail : patch.1.now ≡ marked hyphen pre.0.now ++ marked plus build.0.now =
+      h4.0 ∙ ap (λ it. marked hyphen pre.0.now ++ it) last in
+    let from_patch = h3.0 ∙ ap (λ it. of_natural patch.0 ++ it) tail in
+    let from_minor = h2.0 ∙ ap (λ it. of_natural minor.0 ++ it) (e2 ∙ ap (λ it. dot ∷ it) from_patch) in
+    let whole = h1.0 ∙ ap (λ it. of_natural major.0 ++ it) (e1 ∙ ap (λ it. dot ∷ it) from_minor) in
+    (sym whole, grind only (h4.2, h5.2), h1.2, h2.2, h3.2)
+
+-- ---- What a failure says
+
+mod _ (text : List ℕ) (v : Version (List ℕ) (List ℕ)) (h : IsVersion text v) where
+  pub no_first_dot : (it : ℕ × View) → IsNumber text it → ((rest : View) → IsAfter dot it.1.now rest → ⊥) → ⊥
+  no_first_dot it k none = none (at (minor_on v)) (after_major text v h it k)
+
+  pub no_minor : (rest : View) → rest.now ≡ minor_on v → ((it : ℕ × View) → IsNumber rest.now it → ⊥) → ⊥
+  no_minor rest e none =
+      none (v.minor, at (dot ∷ patch_on v)) (subst
+          (λ text. IsNumber text (v.minor, at (dot ∷ patch_on v))) (sym e) (minor_there text v h))
+
+  pub no_second_dot : (rest : View) (it : ℕ × View)
+      → rest.now ≡ minor_on v
+      → IsNumber rest.now it
+      → ((rest : View) → IsAfter dot it.1.now rest → ⊥)
+      → ⊥
+  no_second_dot rest it e k none = none (at (patch_on v)) (after_minor text v h rest it e k)
+
+  pub no_patch : (rest : View) → rest.now ≡ patch_on v → ((it : ℕ × View) → IsNumber rest.now it → ⊥) → ⊥
+  no_patch rest e none =
+      none (v.patch, at (tail_of v)) (subst
+          (λ text. IsNumber text (v.patch, at (tail_of v))) (sym e) (patch_there text v h))
+
+  pub no_pre : (rest : View) → rest.now ≡ tail_of v → ((it : View × View) → IsMarked true hyphen rest.now it → ⊥) → ⊥
+  no_pre rest e none =
+      none (at v.pre, at (marked plus v.build))
+        (subst (λ text. IsMarked true hyphen text (at v.pre, at (marked plus v.build))) (sym e) (pre_there text v h))
+
+  pub no_build : (rest : View) → rest.now ≡ marked plus v.build
+      → ((it : View × View) → IsMarked false plus rest.now it → ⊥)
+      → ⊥
+  no_build rest e none =
+      none (at v.build, at [])
+        (subst (λ text. IsMarked false plus text (at v.build, at [])) (sym e) (build_there text v h))

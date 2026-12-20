@@ -1,0 +1,268 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! When versions are equal, and their order by section 11 of the standard. The order of build metadata, which the
+//! standard leaves open, is that of the Rust crate.
+
+use crate::{BuildMetadata, Prerelease, Version};
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
+
+ghost { from Rattle.core.specs.Traits.Cmp use list_cmp, text_cmp, text_eq };
+
+impl PartialEq for Prerelease {
+    ghost eq = { text_eq };
+
+    fn eq(&self, other: &Prerelease) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for Prerelease {}
+
+impl Hash for Prerelease {
+    ghost hash = { specs.text_hash };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
+
+impl PartialEq for BuildMetadata {
+    ghost eq = { text_eq };
+
+    fn eq(&self, other: &BuildMetadata) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for BuildMetadata {}
+
+impl Hash for BuildMetadata {
+    ghost hash = { specs.text_hash };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
+
+/// Two versions are equal if all their parts are, build metadata too.
+impl PartialEq for Version {
+    ghost eq = { specs.version_eq };
+
+    fn eq(&self, other: &Version) -> bool {
+        self.major == other.major
+            && self.minor == other.minor
+            && self.patch == other.patch
+            && self.pre == other.pre
+            && self.build == other.build
+    }
+}
+
+impl Eq for Version {}
+
+impl Hash for Version {
+    ghost hash = { specs.version_hash };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.major.hash(state);
+        self.minor.hash(state);
+        self.patch.hash(state);
+        self.pre.hash(state);
+        self.build.hash(state);
+    }
+}
+
+impl PartialOrd for Prerelease {
+    ghost partial_cmp = { λ x y. Some (specs.pre_release_cmp x y) };
+
+    fn partial_cmp(&self, other: &Prerelease) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Prerelease {
+    ghost cmp = { specs.pre_release_cmp };
+
+    fn cmp(&self, other: &Prerelease) -> Ordering {
+        match (self.text.is_empty(), other.text.is_empty()) {
+            (true, true) => Ordering::Equal,
+            // A version without a pre-release is the greater one.
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => identifiers(self.text.as_bytes(), other.text.as_bytes(), true),
+        }
+    }
+}
+
+/// The standard doesn't order build metadata. This is the order of the Rust crate.
+impl PartialOrd for BuildMetadata {
+    ghost partial_cmp = { λ x y. Some (specs.build_cmp x y) };
+
+    fn partial_cmp(&self, other: &BuildMetadata) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for BuildMetadata {
+    ghost cmp = { specs.build_cmp };
+
+    fn cmp(&self, other: &BuildMetadata) -> Ordering {
+        identifiers(self.text.as_bytes(), other.text.as_bytes(), false)
+    }
+}
+
+impl Version {
+    /// The precedence of section 11. It ignores build metadata.
+    pub fn cmp_precedence(&self, other: &Version) -> Ordering
+        ensures { result ≡ specs.precedence self.now other.now }
+    {
+        if self.major != other.major {
+            return numbers(self.major, other.major);
+        }
+        if self.minor != other.minor {
+            return numbers(self.minor, other.minor);
+        }
+        if self.patch != other.patch {
+            return numbers(self.patch, other.patch);
+        }
+        self.pre.cmp(&other.pre)
+    }
+}
+
+impl PartialOrd for Version {
+    ghost partial_cmp = { λ v w. Some (specs.version_cmp v w) };
+
+    fn partial_cmp(&self, other: &Version) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// By precedence, and then by build metadata, so that only the same versions are equal.
+impl Ord for Version {
+    ghost cmp = { specs.version_cmp };
+
+    fn cmp(&self, other: &Version) -> Ordering {
+        let order = self.cmp_precedence(other);
+        if order != Ordering::Equal {
+            return order;
+        }
+        self.build.cmp(&other.build)
+    }
+}
+
+#[inline]
+pub(crate) fn numbers(one: u64, other: u64) -> Ordering
+    ensures { result ≡ specs.nat_cmp one other }
+{
+    if one < other {
+        Ordering::Less
+    } else if one > other {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// Compares two lists of identifiers, from left to right.
+fn identifiers(one: &[u8], other: &[u8], is_pre: bool) -> Ordering
+    ensures { result ≡ list_cmp (specs.by_rule is_pre) (specs.identifiers one.now) (specs.identifiers other.now) }
+{
+    let mut start = 0;
+    'parts: loop {
+        let end = next_dot(one, start);
+        let other_end = next_dot(other, start);
+        let order = identifier(&one[start..end], &other[start..other_end], is_pre);
+        if order != Ordering::Equal {
+            return order;
+        }
+        // The two are the same so far.
+        if end == one.len() {
+            return if other_end == other.len() { Ordering::Equal } else { Ordering::Less };
+        }
+        if other_end == other.len() {
+            return Ordering::Greater;
+        }
+        start = end + 1;
+    }
+}
+
+/// Where the identifier ends that starts here.
+#[inline]
+fn next_dot(bytes: &[u8], start: usize) -> usize
+    requires { start ≤ length bytes.now }
+    ensures { result ≡ start + length (specs.front specs.no_dot (drop start bytes.now)) }
+{
+    let mut end = start;
+    while end < bytes.len() && bytes[end] != b'.' {
+        end += 1;
+    }
+    end
+}
+
+/// Digits are less than anything else.
+fn identifier(one: &[u8], other: &[u8], is_pre: bool) -> Ordering
+    ensures { result ≡ specs.by_rule is_pre one.now other.now }
+{
+    let is_number = is_number(one, is_pre);
+    if is_number != self::is_number(other, is_pre) {
+        return if is_number { Ordering::Less } else { Ordering::Greater };
+    }
+    if is_number { digits(one, other) } else { texts(one, other) }
+}
+
+#[inline]
+fn is_number(text: &[u8], is_pre: bool) -> bool
+    ensures { result ≡ specs.is_number is_pre text.now }
+{
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] < b'0' || text[i] > b'9' {
+            return false;
+        }
+        i += 1;
+    }
+    !is_pre || i == 1 || (i > 1 && text[0] != b'0')
+}
+
+/// Compares digits of any number by the value, and then by how many there are.
+fn digits(one: &[u8], other: &[u8]) -> Ordering
+    requires { specs.all specs.is_digit one.now ≡ true × specs.all specs.is_digit other.now ≡ true }
+    ensures { result ≡ specs.digits_cmp one.now other.now }
+{
+    let short = without_zeros(one);
+    let other_short = without_zeros(other);
+    if short.len() != other_short.len() {
+        return numbers(short.len() as u64, other_short.len() as u64);
+    }
+    let order = texts(short, other_short);
+    if order != Ordering::Equal {
+        return order;
+    }
+    numbers(one.len() as u64, other.len() as u64)
+}
+
+#[inline]
+fn without_zeros(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.behind specs.is_zero text.now }
+{
+    let mut i = 0;
+    while i < text.len() && text[i] == b'0' {
+        i += 1;
+    }
+    &text[i..]
+}
+
+/// Compares byte by byte, and a text is less than a longer one that begins with it.
+fn texts(one: &[u8], other: &[u8]) -> Ordering
+    ensures { result ≡ text_cmp one.now other.now }
+{
+    let mut i = 0;
+    while i < one.len() && i < other.len() {
+        if one[i] != other[i] {
+            return if one[i] < other[i] { Ordering::Less } else { Ordering::Greater };
+        }
+        i += 1;
+    }
+    numbers(one.len() as u64, other.len() as u64)
+}

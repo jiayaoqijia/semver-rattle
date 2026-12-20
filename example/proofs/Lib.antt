@@ -1,0 +1,151 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Newest
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.example.crate.needs use
+    main-in_bounds-value-goal, newest-in_bounds-versions-2-goal, newest-loop-i-preserved-goal,
+    newest-returns-clause-found-goal, newest-returns-clause-missing-goal, through_text-returns-goal,
+    through_text-unwrap-allowed-goal
+from Rattle.example.crate.proofs.Newest use
+    IsNewest, first_match, newer_match, no_match, older_match, order_is, order_is_not
+from Rattle.semver.specs.Lemmas use read_back
+from Rattle.semver.specs.Parts use Finds, IsVersion, allows
+from Rattle.semver.specs.Text use text_of
+from Rattle.semver.types use Version
+from RattleGenerated.Prelude use Ok, Result
+from native.List use length
+from std.Bool use false, true
+from std.List use List, append-nil
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- The text is that of the version, and `as_str` says that its pre-release and its build metadata are allowed.
+reads_back : {E : Type 0}
+    (v : Version (List ℕ) (List ℕ)) (text : List ℕ) (result : Result (Version (List ℕ) (List ℕ)) E)
+    → text ≡ text_of v
+    → allows true v.pre ≡ true
+    → allows false v.build ≡ true
+    → v.major < 2 ^ 64
+    → v.minor < 2 ^ 64
+    → v.patch < 2 ^ 64
+    → Finds (IsVersion text) result
+    → result ≡ Ok v
+reads_back v text result same pre build major minor patch found =
+    read_back v result (grind only (pre, build)) major minor patch
+        (subst (λ text. Finds (IsVersion text) result) same found)
+
+mod _ {𝓁} where
+  pub newest-in_bounds-versions-2 : newest-in_bounds-versions-2-goal {𝓁}
+  newest-in_bounds-versions-2 known =
+      let (_, so_far) = known.loop-i.invariant in
+      let (_, there, _, _) = subst (IsNewest known.args.req.now.comparators known.args.versions.now known.loop-i.i)
+        known.in-Some.is so_far in
+      at_bound known.args.versions.now known.in-Some.field-0 there
+
+  pub newest-loop-i-preserved : newest-loop-i-preserved-goal {𝓁}
+  newest-loop-i-preserved known =
+      let comparators = known.args.req.now.comparators in
+      let versions = known.args.versions.now in
+      let i = known.loop-i.i in
+      let it = known.element-versions.value in
+      let found = known.element-versions.is in
+      let (_, so_far) = known.loop-i.invariant in
+      let next : IsNewest comparators versions (i + 1) known.if-matches.best =
+        elim known.if-matches.branch [
+          | inl way ↦
+            let good = sym known.matches.ensures.value ∙ way.if-matches.is in
+            elim way.match-best.branch [
+              | inl old ↦
+                let before = subst (IsNewest comparators versions i) old.in-Some.is so_far in
+                elim way.if-is_newer.branch [
+                  | inl is ↦
+                    subst (IsNewest comparators versions (i + 1)) (sym (way.best-is ∙ is.best-is))
+                      (newer_match comparators versions i it found old.in-Some.field-0 old.element-versions-2.value
+                        before
+                        old.element-versions-2.is good
+                        (sym old.cmp.ensures.value
+                          ∙ order_is (sym old.eq-is_newer.ensures.value ∙ sym old.is_newer-is ∙ is.if-is_newer.is)))
+                  | inr is ↦
+                    subst (IsNewest comparators versions (i + 1)) (sym (way.best-is ∙ is.best-is ∙ old.in-Some.is))
+                      (older_match comparators versions i it found old.in-Some.field-0 old.element-versions-2.value
+                        before
+                        old.element-versions-2.is
+                        λ e. order_is_not (sym old.eq-is_newer.ensures.value ∙ sym old.is_newer-is ∙ is.if-is_newer.is)
+                          (old.cmp.ensures.value ∙ e))
+                ]
+              | inr fresh ↦
+                elim way.if-is_newer.branch [
+                  | inl is ↦
+                    subst (IsNewest comparators versions (i + 1)) (sym (way.best-is ∙ is.best-is))
+                      (first_match comparators versions i it found
+                        (subst (IsNewest comparators versions i) fresh.in-None.is so_far) good)
+                  | inr is ↦ absurd (grind only (fresh.is_newer-is, is.if-is_newer.is))
+                ]
+            ]
+          | inr way ↦
+            subst (IsNewest comparators versions (i + 1)) (sym way.best-is)
+              (no_match comparators versions i it found known.loop-i.best so_far
+                (sym known.matches.ensures.value ∙ way.if-matches.is))
+        ] in
+      (omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+        subst (λ i. IsNewest comparators versions i known.if-matches.best) (sym known.i.is) next)
+
+  pub newest-returns-clause-found : newest-returns-clause-found-goal {𝓁}
+  newest-returns-clause-found known i is =
+      let versions = known.args.versions.now in
+      let (_, so_far) = known.loop-i.invariant in
+      let (best, there, good, last) =
+        subst (IsNewest known.args.req.now.comparators versions known.loop-i.i) is so_far in
+      (best, there, good,
+        λ j other found. last j other
+          (omega only (at_bound versions j found, known.loop-i-test.is, known.len.ensures.value)) found)
+
+  pub newest-returns-clause-missing : newest-returns-clause-missing-goal {𝓁}
+  newest-returns-clause-missing known is j other found =
+      let versions = known.args.versions.now in
+      let (_, so_far) = known.loop-i.invariant in
+      subst (IsNewest known.args.req.now.comparators versions known.loop-i.i) is so_far j other
+        (omega only (at_bound versions j found, known.loop-i-test.is, known.len.ensures.value)) found
+
+  pub through_text-unwrap-allowed : through_text-unwrap-allowed-goal {𝓁}
+  through_text-unwrap-allowed known (error, is) =
+      let v = known.args.version.now in
+      let (ok, _, start) = known.format!new.ensures.value in
+      let (_, _, writes) = known.format!display.ensures.value refl ok in
+      let (_, fits, filled) = writes known.format!new.ensures.value.1 in
+      let written : known.format!display.result.text ≡ text_of v =
+        filled ∙ rw (start, fits, append-nil (text_of v)) refl in
+      let same = reads_back known.args.version.now known.as_str-3.result.now known.parse.result
+        (known.as_str-3.ensures.value ∙ known.format!format-text.ensures.value ∙ written)
+        known.as_str.ensures.valid known.as_str-2.ensures.valid known.ranges.version-major
+        known.ranges.version-minor known.ranges.version-patch known.parse.ensures.value in
+      absurd (cc only (sym same ∙ is))
+
+  pub through_text-returns : through_text-returns-goal {𝓁}
+  through_text-returns known =
+      let v = known.args.version.now in
+      let (ok, _, start) = known.format!new.ensures.value in
+      let (_, _, writes) = known.format!display.ensures.value refl ok in
+      let (_, fits, filled) = writes known.format!new.ensures.value.1 in
+      let written : known.format!display.result.text ≡ text_of v =
+        filled ∙ rw (start, fits, append-nil (text_of v)) refl in
+      let same = reads_back known.args.version.now known.as_str-3.result.now known.parse.result
+        (known.as_str-3.ensures.value ∙ known.format!format-text.ensures.value ∙ written)
+        known.as_str.ensures.valid known.as_str-2.ensures.valid known.ranges.version-major
+        known.ranges.version-minor known.ranges.version-patch known.parse.ensures.value in
+      cc only (sym known.unwrap.ensures.value ∙ same)
+
+  pub main-in_bounds-value : main-in_bounds-value-goal {𝓁}
+  main-in_bounds-value known =
+      let (_, there, _, _) = known.newest.ensures.found known.in-Some-newest.field-0 known.in-Some-newest.is in
+      let inside = at_bound known.deref.result.now known.in-Some-newest.field-0 there in
+      omega only (inside, ap length (known.deref.ensures.value ∙ sym known.println!deref.ensures.value))

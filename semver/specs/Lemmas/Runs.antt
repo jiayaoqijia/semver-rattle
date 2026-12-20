@@ -1,0 +1,52 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text has one cut where a run ends.
+
+from Prim.Native.Nat use ℕ
+from Rattle.semver.specs.Grammar use all
+from Rattle.semver.specs.Scanning use behind, front, starts
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub all-both : (is : ℕ → Bool) (xs ys : List ℕ) → all is (xs ++ ys) ≡ (all is xs && all is ys)
+all-both _ [] _ = refl
+all-both is (x ∷ xs) ys = grind only (all-both is xs ys)
+
+pub all-implies : (is other : ℕ → Bool) (xs : List ℕ)
+    → ((c : ℕ) → is c ≡ true → other c ≡ true)
+    → all is xs ≡ true
+    → all other xs ≡ true
+all-implies _ _ [] _ _ = refl
+all-implies is other (x ∷ xs) implies h =
+    grind only (implies x, all-implies is other xs implies, h)
+
+mod _ (is : ℕ → Bool) where
+  pub front-behind : (text : List ℕ) → front is text ++ behind is text ≡ text
+  front-behind [] = refl
+  front-behind (c ∷ rest) = grind only (front-behind rest)
+
+  pub front-all : (text : List ℕ) → all is (front is text) ≡ true
+  front-all [] = refl
+  front-all (c ∷ rest) = grind only (front-all rest)
+
+  pub behind-starts : (text : List ℕ) → starts is (behind is text) ≡ false
+  behind-starts [] = refl
+  behind-starts (c ∷ rest) = grind only (behind-starts rest)
+
+  pub front-stops : (text : List ℕ) → starts is text ≡ false → front is text ≡ []
+  front-stops [] _ = refl
+  front-stops (c ∷ rest) h = rw h refl
+
+  pub behind-stops : (text : List ℕ) → starts is text ≡ false → behind is text ≡ text
+  behind-stops [] _ = refl
+  behind-stops (c ∷ rest) h = rw h refl
+
+  pub front-joined : (run rest : List ℕ) → all is run ≡ true → front is (run ++ rest) ≡ run ++ front is rest
+  front-joined [] _ _ = refl
+  front-joined (c ∷ run) rest h = grind only (h, front-joined run rest)
+
+  pub behind-joined : (run rest : List ℕ) → all is run ≡ true → behind is (run ++ rest) ≡ behind is rest
+  behind-joined [] _ _ = refl
+  behind-joined (c ∷ run) rest h = grind only (h, behind-joined run rest)

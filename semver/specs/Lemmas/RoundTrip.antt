@@ -1,0 +1,25 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading the text of a version gives that version back.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.semver.specs.Lemmas.Reading use one_version
+from Rattle.semver.specs.Parts use Finds, IsVersion
+from Rattle.semver.specs.Text use is_valid, text_of
+from Rattle.semver.types use Version
+from RattleGenerated.Prelude use Err, Ok, Result
+from std.Bool use true
+from std.List use List
+from std.Path use ap, refl, ◌≡◌
+
+-- This takes what `Version::parse` promises for the text of `v`, where `v` has numbers of 64 bits.
+pub read_back : {E : Type 0} (v : Version (List ℕ) (List ℕ)) (result : Result (Version (List ℕ) (List ℕ)) E)
+    → is_valid v ≡ true
+    → v.major < 2 ^ 64
+    → v.minor < 2 ^ 64
+    → v.patch < 2 ^ 64
+    → Finds (IsVersion (text_of v)) result
+    → result ≡ Ok v
+read_back v (Ok w) valid _ _ _ found = ap Ok (one_version w v found.1 valid found.0)
+read_back v (Err _) valid major minor patch none = absurd (none v (refl, valid, major, minor, patch))

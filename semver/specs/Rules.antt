@@ -1,0 +1,18 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One function compares the identifiers of pre-releases and those of build metadata.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use Ordering
+from Rattle.semver.specs.Grammar use all, has_leading_zero, is_digit, is_empty
+from Rattle.semver.specs.Precedence use build_identifier_cmp, identifier, identifier_cmp
+from std.Bool use Bool, cond, not, ◌&&◌
+from std.List use List
+
+abbrev pub by_rule : (is_pre : Bool) → List ℕ → List ℕ → Ordering
+by_rule is_pre x y = cond is_pre (identifier_cmp (identifier x) (identifier y)) (build_identifier_cmp x y)
+
+abbrev pub is_number : (is_pre : Bool) → List ℕ → Bool
+is_number is_pre text =
+    cond is_pre (not (is_empty text) && all is_digit text && not (has_leading_zero text)) (all is_digit text)

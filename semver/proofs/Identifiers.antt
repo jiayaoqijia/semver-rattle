@@ -1,0 +1,154 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading identifiers one by one.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.semver.crate.proofs.Reads use front_part
+from Rattle.semver.specs.Grammar use
+    all, dot, each, has_leading_zero, identifiers, in_first, is_empty, is_identifier, is_identifier_character
+from Rattle.semver.specs.Lemmas.Runs use all-both, all-implies, front-behind, front-joined
+from Rattle.semver.specs.Parts use IsPart, allows
+from Rattle.semver.specs.Scanning use behind, front, is_part, starts
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, length, lengths, take, take-append-drop
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What each identifier has to be.
+abbrev pub is_good : (is_pre : Bool) → List ℕ → Bool
+is_good is_pre text = is_identifier text && not (is_pre && has_leading_zero text)
+
+abbrev pub are_good : (is_pre : Bool) → List ℕ → Bool
+are_good is_pre text = each (is_good is_pre) (identifiers text)
+
+pub allows_is : (is_pre : Bool) (text : List ℕ) → allows is_pre text ≡ (is_empty text || are_good is_pre text)
+allows_is true _ = refl
+allows_is false text = ap (λ it. is_empty text || it) (go (identifiers text))
+  where
+    go : (texts : List (List ℕ)) → each is_identifier texts ≡ each (is_good false) texts
+    go [] = refl
+    go (text ∷ others) = grind only (go others)
+
+-- ---- The first identifier of a text
+
+no_dot : (c : ℕ) → is_identifier_character c ≡ true → eqb c dot ≡ false
+no_dot c h = grind only h
+
+first_of : (run rest : List ℕ)
+    → all is_identifier_character run ≡ true
+    → identifiers (run ++ (dot ∷ rest)) ≡ run ∷ identifiers rest
+first_of [] _ _ = refl
+first_of (c ∷ run) rest h =
+    let here = no_dot c (grind only h) in
+    rw here (ap (in_first c) (first_of run rest (grind only h)))
+
+only_one : (run : List ℕ) → all is_identifier_character run ≡ true → identifiers run ≡ [ run ]
+only_one [] _ = refl
+only_one (c ∷ run) h =
+    let here = no_dot c (grind only h) in
+    rw here (ap (in_first c) (only_one run (grind only h)))
+
+characters_fit : (run : List ℕ) → all is_identifier_character run ≡ true → all is_part run ≡ true
+characters_fit run = all-implies is_identifier_character is_part run λ c h. grind only h
+
+pub then_dot : (is_pre : Bool) (run rest : List ℕ)
+    → all is_identifier_character run ≡ true
+    → are_good is_pre (front is_part (run ++ (dot ∷ rest)))
+      ≡ (is_good is_pre run && are_good is_pre (front is_part rest))
+then_dot is_pre run rest h =
+    ap (are_good is_pre) (front-joined is_part run (dot ∷ rest) (characters_fit run h))
+      ∙ ap (each (is_good is_pre)) (first_of run (front is_part rest) h)
+
+pub then_end : (is_pre : Bool) (run rest : List ℕ)
+    → all is_identifier_character run ≡ true
+    → starts is_part rest ≡ false
+    → (front is_part (run ++ rest) ≡ run) × (are_good is_pre run ≡ is_good is_pre run)
+then_end is_pre run rest h k =
+    (front-joined is_part run rest (characters_fit run h) ∙ ap (λ it. run ++ it) (stops rest k) ∙ append-nil run,
+      ap (each (is_good is_pre)) (only_one run h) ∙ grind)
+  where
+    stops : (rest : List ℕ) → starts is_part rest ≡ false → front is_part rest ≡ []
+    stops [] _ = refl
+    stops (c ∷ rest) k = rw k refl
+
+-- ---- One after another
+
+-- Identifiers that were read, each with its dot: they say nothing of what follows.
+abbrev pub Passed : (is_pre : Bool) → List ℕ → Type 0
+Passed is_pre done =
+    (all is_part done ≡ true) × ((more : List ℕ) → are_good is_pre (done ++ more) ≡ are_good is_pre more)
+
+pub passed_more : (is_pre : Bool) (done run : List ℕ)
+    → Passed is_pre done
+    → all is_identifier_character run ≡ true
+    → is_good is_pre run ≡ true
+    → Passed is_pre (done ++ (run ++ [ dot ]))
+passed_more is_pre done run (parts, rest) h good =
+    (all-both is_part done (run ++ [ dot ])
+        ∙ grind only (parts, all-both is_part run [ dot ], characters_fit run h),
+      λ more.
+        ap (are_good is_pre) (append_assoc done (run ++ [ dot ]) more
+          ∙ ap (λ it. done ++ it) (append_assoc run [ dot ] more))
+          ∙ rest (run ++ (dot ∷ more))
+          ∙ ap (each (is_good is_pre)) (first_of run more h)
+          ∙ ap (λ it. it && are_good is_pre more) good)
+
+joined_empty : (xs ys : List ℕ) → (is_empty xs && is_empty ys) ≡ is_empty (xs ++ ys)
+joined_empty [] _ = refl
+joined_empty (_ ∷ _) _ = refl
+
+-- There is no part if what is left begins with an identifier that isn't good.
+pub no_part : (is_pre : Bool) (text done left : List ℕ) (it : RefValue (List ℕ) × RefValue (List ℕ))
+    → text ≡ done ++ left
+    → Passed is_pre done
+    → (is_empty done && is_empty (front is_part left)) ≡ false
+    → are_good is_pre (front is_part left) ≡ false
+    → IsPart is_pre text it
+    → ⊥
+no_part is_pre text done left it e (parts, rest) some bad h =
+    let whole : it.0.now ≡ done ++ front is_part left =
+      sym (front_part is_pre text it h).0 ∙ ap (front is_part) e ∙ front-joined is_part done left parts in
+    let allowed : (is_empty it.0.now || are_good is_pre it.0.now) ≡ true = sym (allows_is is_pre it.0.now) ∙ h.2 in
+    let not_empty : is_empty it.0.now ≡ false =
+      ap is_empty whole ∙ sym (joined_empty done (front is_part left)) ∙ some in
+    let not_good : are_good is_pre it.0.now ≡ false = ap (are_good is_pre) whole ∙ rest (front is_part left) ∙ bad in
+    absurd (grind only (allowed, not_empty, not_good))
+
+pub part_found : (is_pre : Bool) (text done run rest : List ℕ)
+    → text ≡ (done ++ run) ++ rest
+    → Passed is_pre done
+    → all is_identifier_character run ≡ true
+    → starts is_part rest ≡ false
+    → ((is_empty done && is_empty run) || is_good is_pre run) ≡ true
+    → IsPart is_pre text (record { now = done ++ run }, record { now = rest })
+part_found is_pre text done run rest e (parts, more) h ends good =
+    (e, ends,
+      allows_is is_pre (done ++ run)
+        ∙ ap (λ it. is_empty (done ++ run) || it) (more run ∙ (then_end is_pre run rest h ends).1)
+        ∙ ap (λ it. it || is_good is_pre run) (sym (joined_empty done run))
+        ∙ good)
+
+-- ---- The same by positions
+
+pub taken_front : (xs ys : List ℕ) → (take (length xs) (xs ++ ys) ≡ xs) × (drop (length xs) (xs ++ ys) ≡ ys)
+taken_front [] _ = (refl, refl)
+taken_front (x ∷ xs) ys = let later = taken_front xs ys in (ap (λ it. x ∷ it) later.0, later.1)
+
+pub cut_at : (start : ℕ) (text : List ℕ) → start ≤ length text
+    → (end : ℕ) → end ≡ start + length (front is_identifier_character (drop start text))
+    → (take end text ≡ take start text ++ front is_identifier_character (drop start text))
+      × (drop end text ≡ behind is_identifier_character (drop start text))
+cut_at start text fits end e =
+    let run = front is_identifier_character (drop start text) in
+    let rest = behind is_identifier_character (drop start text) in
+    let parts : text ≡ (take start text ++ run) ++ rest =
+      sym (take-append-drop start text)
+        ∙ ap (λ it. take start text ++ it) (sym (front-behind is_identifier_character (drop start text)))
+        ∙ sym (append_assoc (take start text) run rest) in
+    let long : length (take start text ++ run) ≡ end = grind only (lengths, fits, e) in
+    let cut = taken_front (take start text ++ run) rest in
+    (ap (take end) parts ∙ ap (λ n. take n ((take start text ++ run) ++ rest)) (sym long) ∙ cut.0,
+      ap (drop end) parts ∙ ap (λ n. drop n ((take start text ++ run) ++ rest)) (sym long) ∙ cut.1)

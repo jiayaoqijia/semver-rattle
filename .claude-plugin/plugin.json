@@ -1,0 +1,12 @@
+{
+  "name": "semver-rattle",
+  "version": "0.1.0",
+  "description": "Use semver-rattle, proved semantic versions for Rattle: parse, compare and write versions, and match them against requirements such as ^1.2 as Cargo does.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/semver-rattle",
+  "repository": "https://github.com/jiayaoqijia/semver-rattle"
+}

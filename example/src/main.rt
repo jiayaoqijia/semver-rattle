@@ -1,0 +1,76 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Picks the newest version that matches a requirement, and proves that no other match is newer.
+
+#![targets("x86_64-linux")]
+
+use semver::{Version, VersionReq};
+use std::cmp::Ordering;
+
+ghost { from Rattle.semver.specs use matches, version_cmp };
+ghost { from Rattle.core.specs.Traits.Cmp use Greater };
+ghost { from native.List use get_elem? };
+
+/// The position of the newest version that matches. There is none only if no version does.
+#[total]
+pub fn newest(req: &VersionReq, versions: &[Version]) -> Option<usize>
+    ensures found {
+        (i : ℕ) → result ≡ Some i
+          → (best : _) × get_elem? versions.now i ≡ Some best
+            × (matches best req.now.comparators ≡ true)
+            × ((j : ℕ) (other : _) → get_elem? versions.now j ≡ Some other
+              → matches other req.now.comparators ≡ true
+              → version_cmp other best ≢ Greater)
+    }
+    ensures missing {
+        result ≡ None
+          → (j : ℕ) (other : _) → get_elem? versions.now j ≡ Some other → matches other req.now.comparators ≡ false
+    }
+{
+    let mut best: Option<usize> = None;
+    let mut i = 0;
+    while i < versions.len() {
+        if req.matches(&versions[i]) {
+            let is_newer = match best {
+                Some(at) => versions[i].cmp(&versions[at]) == Ordering::Greater,
+                None => true,
+            };
+            if is_newer {
+                best = Some(i);
+            }
+        }
+        i += 1;
+    }
+    best
+}
+
+/// Writes a version as text and reads it again. The contract says that nothing is lost, and that this never fails.
+#[total]
+pub fn through_text(version: &Version) -> Version
+    ensures { result ≡ version.now }
+{
+    // The contract of `as_str` says that these are well formed.
+    let (_pre, _build) = (version.pre.as_str(), version.build.as_str());
+    let text = format!("{}", version);
+    Version::parse(text.as_str()).unwrap()
+}
+
+#[unconfined]
+fn main() {
+    let mut versions = Vec::new();
+    for text in ["1.2.3", "1.10.0", "1.9.4", "2.0.0-rc.1", "2.0.0"] {
+        versions.push(Version::parse(text).unwrap());
+    }
+    let req = VersionReq::parse("^1.2").unwrap();
+    if let Some(i) = newest(&req, &versions) {
+        println!("{} picks {}", req, versions[i]);
+    }
+    let one = Version::parse("1.0.0-rc.11").unwrap();
+    let other = Version::parse("1.0.0-rc.2").unwrap();
+    assert!(one > other);
+    assert!(through_text(&one) == one);
+    if let Err(error) = Version::parse("1.02.3") {
+        println!("1.02.3: {}", error);
+    }
+}

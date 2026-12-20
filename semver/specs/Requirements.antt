@@ -1,0 +1,151 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The requirement that a text such as `>=1.2.3, <1.8` stands for, read from left to right. The standard has no such
+-- texts. This is the syntax that the Rust crate reads.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.semver.specs.Grammar use dot, has_leading_zero, hyphen, is_digit, is_empty, plus
+from Rattle.semver.specs.Parts use allows
+from Rattle.semver.specs.Scanning use behind, front, is_part, starts
+from Rattle.semver.types use req-Comparator as Comparator, req-Op as Op, requirement-Part as Part
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, ltb
+from native.List use drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Cmp : Type 0
+Cmp = Comparator (List ℕ)
+
+-- What was read, and the rest of the text. `none` is an error.
+abbrev pub Read : Type 0 → Type 0
+Read A = Option (A × List ℕ)
+
+abbrev pub then : {A B : Type 0} → Option A → (A → Option B) → Option B
+then none _ = none
+then (some it) next = next it
+
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 32
+
+abbrev pub comma : ℕ
+comma = 44
+
+-- `*`, `x` or `X`.
+abbrev pub is_wildcard : ℕ → Bool
+is_wildcard c = eqb 42 c || (eqb 120 c || eqb 88 c)
+
+-- A number without leading zeros, below 2^64.
+abbrev pub number_at : List ℕ → Read ℕ
+number_at text =
+    let digits = front is_digit text in
+    cond (not (is_empty digits) && (not (has_leading_zero digits) && ltb (value_after 0 digits) (2 ^ 64)))
+      (some (value_after 0 digits, behind is_digit text))
+      none
+
+-- The second or the third number, with the dot before it: `Given`, or a `Wildcard`, or `Missing` if there is no dot.
+-- Only a wildcard can follow a wildcard.
+abbrev pub part_at : (after_wildcard : Bool) → List ℕ → Read Part
+part_at after_wildcard text =
+    cond (starts (eqb dot) text) (after_dot (drop 1 text)) (some (Part.Missing, text))
+  where
+    after_dot : List ℕ → Read Part
+    after_dot text =
+        cond (starts is_wildcard text) (some (Part.Wildcard, drop 1 text)) (
+          cond after_wildcard none (then (number_at text) λ (n, rest). some (Part.Given n, rest)))
+
+-- A pre-release or build metadata, with the mark before it. The empty text says that there is none.
+abbrev pub marked_at : (is_pre : Bool) (mark : ℕ) → List ℕ → Read (List ℕ)
+marked_at is_pre mark text = cond (starts (eqb mark) text) (after_mark (drop 1 text)) (some ([], text))
+  where
+    after_mark : List ℕ → Read (List ℕ)
+    after_mark text =
+        let part = front is_part text in
+        cond (not (is_empty part) && allows is_pre part) (some (part, behind is_part text)) none
+
+-- The operator, if there is one, and what follows it.
+abbrev pub operator : List ℕ → Option Op × List ℕ
+operator text =
+    cond (starts (eqb 61) text) (some Op.Exact, drop 1 text) (
+      cond (starts (eqb 62) text) (or_equal Op.Greater Op.GreaterEq (drop 1 text)) (
+        cond (starts (eqb 60) text) (or_equal Op.Less Op.LessEq (drop 1 text)) (
+          cond (starts (eqb 126) text) (some Op.Tilde, drop 1 text) (
+            cond (starts (eqb 94) text) (some Op.Caret, drop 1 text) (none, text)))))
+  where
+    or_equal : (alone with_equal : Op) → List ℕ → Option Op × List ℕ
+    or_equal alone with_equal text = cond (starts (eqb 61) text) (some with_equal, drop 1 text) (some alone, text)
+
+abbrev pub number_of : Part → Option ℕ
+number_of (Part.Given n) = some n
+number_of Part.Wildcard = none
+number_of Part.Missing = none
+
+abbrev pub is_wild : Part → Bool
+is_wild (Part.Given _) = false
+is_wild Part.Wildcard = true
+is_wild Part.Missing = false
+
+abbrev pub operator_or : Option Op → (has_wildcard : Bool) → Op
+operator_or (some op) _ = op
+operator_or none true = Op.Wildcard
+operator_or none false = Op.Caret
+
+abbrev pub made : Option Op → ℕ → (minor patch : Part) → (pre : List ℕ) → Cmp
+made op major minor patch pre = record {
+  op = operator_or op (is_wild minor || is_wild patch);
+  major = major;
+  minor = number_of minor;
+  patch = number_of patch;
+  pre = pre;
+}
+
+-- Only three numbers can have a pre-release and build metadata, and the build metadata is dropped.
+abbrev pub after_numbers : (List ℕ → Cmp) → (patch : Part) → List ℕ → Read Cmp
+after_numbers with_pre (Part.Given _) text =
+    then (marked_at true hyphen text) λ (pre, text).
+    then (marked_at false plus text) λ (_, text).
+    some (with_pre pre, text)
+after_numbers with_pre Part.Wildcard text = some (with_pre [], text)
+after_numbers with_pre Part.Missing text = some (with_pre [], text)
+
+-- An operator, spaces, and a partial version.
+abbrev pub comparator_at : List ℕ → Read Cmp
+comparator_at text =
+    let (op, text) = operator text in
+    then (number_at (behind is_space text)) λ (major, text).
+    then (part_at false text) λ (minor, text).
+    then (part_at (is_wild minor) text) λ (patch, text).
+    after_numbers (made op major minor patch) patch text
+
+-- At most so many comparators, with commas between them, and spaces around the commas.
+abbrev pub comparators : (most : ℕ) → List ℕ → Option (List Cmp)
+comparators zero _ = none
+comparators (suc n) text =
+    then (comparator_at text) λ (it, text). next it (behind is_space text) (comparators n)
+  where
+    next : Cmp → List ℕ → (List ℕ → Option (List Cmp)) → Option (List Cmp)
+    next it text others =
+        cond (is_empty text) (some [ it ]) (
+          cond (starts (eqb comma) text) (then (others (behind is_space (drop 1 text))) λ more. some (it ∷ more)) none)
+
+-- A text that starts with a wildcard has to be just that. It stands for no comparators, and any version without a
+-- pre-release matches it.
+abbrev pub requirement_of : List ℕ → Option (List Cmp)
+requirement_of text =
+    let text = behind is_space text in
+    cond (starts is_wildcard text)
+      (cond (is_empty (behind is_space (drop 1 text))) (some []) none)
+      (comparators 32 text)
+
+abbrev pub comparator_of : List ℕ → Option Cmp
+comparator_of text =
+    then (comparator_at (behind is_space text)) λ (it, text). cond (is_empty (behind is_space text)) (some it) none
+
+-- What a function that reads promises: what was expected, seen in some way, or else that there is no such thing.
+abbrev pub Reads : {V E A : Type 0} → (V → A) → Option A → Result V E → Type 0
+Reads view expected (Ok value) = expected ≡ some (view value)
+Reads _ expected (Err _) = expected ≡ none

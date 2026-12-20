@@ -1,0 +1,196 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading a version from left to right. Each function gives what it read and the rest of the text.
+
+use crate::error::{Error, Kind, Position};
+use crate::{BuildMetadata, Prerelease, Version};
+
+ghost { from native.Bool use eqb };
+
+pub(crate) fn version(text: &str) -> Result<Version, Error>
+    ensures { specs.Finds (specs.IsVersion text.now) result }
+{
+    if text.is_empty() {
+        return Err(Error::new(Kind::Empty));
+    }
+    let (major, rest) = number(text, Position::Major)?;
+    let rest = dot(rest, Position::Major)?;
+    let (minor, rest) = number(rest, Position::Minor)?;
+    let rest = dot(rest, Position::Minor)?;
+    let (patch, rest) = number(rest, Position::Patch)?;
+    if rest.is_empty() {
+        return Ok(Version::new(major, minor, patch));
+    }
+    let (pre, rest) = marked(rest, b'-', true)?;
+    let (build, rest) = marked(rest, b'+', false)?;
+    if let Some(found) = rest.chars().next() {
+        return Err(Error::new(Kind::UnexpectedCharAfter(last_read(pre, build), found)));
+    }
+    Ok(Version {
+        major,
+        minor,
+        patch,
+        pre: Prerelease { text: String::from(pre) },
+        build: BuildMetadata { text: String::from(build) },
+    })
+}
+
+/// Which part of a version was the last, if there are three numbers.
+pub(crate) fn last_read(pre: &str, build: &str) -> Position {
+    if !build.is_empty() {
+        Position::Build
+    } else if !pre.is_empty() {
+        Position::Pre
+    } else {
+        Position::Patch
+    }
+}
+
+/// The digits at the start, as a number.
+#[inline]
+pub(crate) fn number(text: &str, position: Position) -> Result<(u64, &str), Error>
+    ensures { specs.Finds (specs.IsNumber text.now) result }
+{
+    let bytes = text.as_bytes();
+    let mut value: u64 = 0;
+    let mut len = 0;
+    while len < bytes.len() && bytes[len] >= b'0' && bytes[len] <= b'9' {
+        if value == 0 && len > 0 {
+            return Err(Error::new(Kind::LeadingZero(position)));
+        }
+        let digit = (bytes[len] - b'0') as u64;
+        // `u64::MAX` is ten times this, and 5 more.
+        if value >= 0x1999_9999_9999_9999 && (value > 0x1999_9999_9999_9999 || digit > 5) {
+            return Err(Error::new(Kind::Overflow(position)));
+        }
+        value = value * 10 + digit;
+        len += 1;
+    }
+    if len == 0 {
+        return Err(Error::new(match text.chars().next() {
+            Some(found) => Kind::UnexpectedChar(position, found),
+            None => Kind::UnexpectedEnd(position),
+        }));
+    }
+    Ok((value, text.split_at(len).1))
+}
+
+/// What follows the mark, if the text starts with it.
+#[inline]
+pub(crate) fn after(text: &str, mark: u8) -> Option<&str>
+    requires { mark < 0x80 }
+    ensures {
+        elim result [
+          | Some rest ↦ specs.IsAfter mark text.now rest
+          | None ↦ specs.starts (eqb mark) text.now ≡ false
+        ]
+    }
+{
+    let bytes = text.as_bytes();
+    if bytes.len() > 0 && bytes[0] == mark { Some(text.split_at(1).1) } else { None }
+}
+
+#[inline]
+fn dot(text: &str, position: Position) -> Result<&str, Error>
+    ensures { specs.Finds (specs.IsAfter 46 text.now) result }
+{
+    match after(text, b'.') {
+        Some(rest) => Ok(rest),
+        None => Err(Error::new(match text.chars().next() {
+            Some(found) => Kind::UnexpectedCharAfter(position, found),
+            None => Kind::UnexpectedEnd(position),
+        })),
+    }
+}
+
+/// The identifiers after the mark, or nothing if it isn't there.
+#[inline]
+pub(crate) fn marked(text: &str, mark: u8, is_pre: bool) -> Result<(&str, &str), Error>
+    requires { mark < 0x80 }
+    ensures { specs.Finds (specs.IsMarked is_pre mark text.now) result }
+{
+    match after(text, mark) {
+        Some(rest) => {
+            let found = identifiers(rest, is_pre)?;
+            if found.0.is_empty() {
+                return Err(Error::new(Kind::EmptySegment(position(is_pre))));
+            }
+            Ok(found)
+        }
+        None => Ok(("", text)),
+    }
+}
+
+/// The whole text, if it is identifiers with dots between them, or if it is empty.
+pub(crate) fn whole(text: &str, is_pre: bool) -> Result<&str, Error>
+    ensures { specs.Finds (λ it. (it.now ≡ text.now) × (specs.allows is_pre it.now ≡ true)) result }
+{
+    let (part, rest) = identifiers(text, is_pre)?;
+    if !rest.is_empty() {
+        return Err(Error::new(Kind::IllegalCharacter(position(is_pre))));
+    }
+    Ok(part)
+}
+
+#[inline]
+fn position(is_pre: bool) -> Position {
+    if is_pre { Position::Pre } else { Position::Build }
+}
+
+/// The identifiers at the start, with the dots between them.
+fn identifiers(text: &str, is_pre: bool) -> Result<(&str, &str), Error>
+    ensures { specs.Finds (specs.IsPart is_pre text.now) result }
+{
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    'parts: loop {
+        let end = run(bytes, start);
+        let has_dot = end < bytes.len() && bytes[end] == b'.';
+        if end == start && (start > 0 || has_dot) {
+            return Err(Error::new(Kind::EmptySegment(position(is_pre))));
+        }
+        if is_pre && end - start > 1 && bytes[start] == b'0' && are_digits(bytes, start, end) {
+            return Err(Error::new(Kind::LeadingZero(Position::Pre)));
+        }
+        if !has_dot {
+            return Ok(text.split_at(end));
+        }
+        start = end + 1;
+    }
+}
+
+/// Where the identifier ends that starts here.
+#[inline]
+fn run(bytes: &[u8], start: usize) -> usize
+    requires { start ≤ length bytes.now }
+    ensures { result ≡ start + length (specs.front specs.is_identifier_character (drop start bytes.now)) }
+{
+    let mut end = start;
+    while end < bytes.len() && is_identifier_character(bytes[end]) {
+        end += 1;
+    }
+    end
+}
+
+#[inline]
+fn is_identifier_character(byte: u8) -> bool
+    ensures { result ≡ specs.is_identifier_character byte }
+{
+    (byte >= b'a' && byte <= b'z') || (byte >= b'0' && byte <= b'9') || (byte >= b'A' && byte <= b'Z') || byte == b'-'
+}
+
+/// Whether there are only digits from `start` to `end`.
+fn are_digits(bytes: &[u8], start: usize, end: usize) -> bool
+    requires { start ≤ end × end ≤ length bytes.now }
+    ensures { result ≡ specs.all specs.is_digit (drop start (take end bytes.now)) }
+{
+    let mut i = start;
+    while i < end {
+        if bytes[i] < b'0' || bytes[i] > b'9' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

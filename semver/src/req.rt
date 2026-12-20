@@ -1,0 +1,237 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Requirements such as `>=1.2.3, <1.8`, and which versions match them.
+
+use crate::order::numbers;
+use crate::requirement::{one_comparator, requirement};
+use crate::{Error, Prerelease, Version};
+use std::cmp::Ordering;
+use std::str::FromStr;
+
+/// What a comparator asks for. With no operator in the text, it is `Caret`, or `Wildcard` if there is a `*`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Op {
+    Exact,
+    Greater,
+    GreaterEq,
+    Less,
+    LessEq,
+    Tilde,
+    Caret,
+    Wildcard,
+}
+
+/// An operator and a partial version, such as `>=1.2`.
+#[derive(Clone, Drop, PartialEq, Eq, Hash, Debug)]
+pub struct Comparator {
+    pub op: Op,
+    pub major: u64,
+    pub minor: Option<u64>,
+    /// Only with a minor version.
+    pub patch: Option<u64>,
+    /// Only with a patch version.
+    pub pre: Prerelease,
+    ghost valid: { specs.is_partial minor patch pre ≡ true },
+}
+
+/// All comparators have to match. With none, it is `*`.
+#[derive(Clone, Drop, PartialEq, Eq, Hash, Debug)]
+pub struct VersionReq {
+    pub comparators: Vec<Comparator>,
+}
+
+impl VersionReq {
+    pub const STAR: VersionReq = VersionReq::star();
+
+    /// Reads a requirement. The result is what the text stands for, or else it stands for none.
+    pub fn parse(text: &str) -> Result<VersionReq, Error>
+        ensures { specs.Reads (λ it. it.comparators) (specs.requirement_of text.now) result }
+    {
+        requirement(text)
+    }
+
+    /// The requirement `*`. Any version without a pre-release matches it.
+    pub const fn star() -> VersionReq
+        ensures { result.comparators ≡ [] }
+    {
+        VersionReq { comparators: Vec::new() }
+    }
+
+    pub fn matches(&self, version: &Version) -> bool
+        ensures { result ≡ specs.matches version.now self.now.comparators }
+    {
+        for comparator in self.comparators.iter() {
+            if !satisfies(version, comparator) {
+                return false;
+            }
+        }
+        if version.pre.is_empty() {
+            return true;
+        }
+        for comparator in self.comparators.iter() {
+            if opts_in(version, comparator) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Default for VersionReq {
+    ghost is_default = { λ it. it.comparators ≡ [] };
+
+    fn default() -> VersionReq {
+        VersionReq::star()
+    }
+}
+
+impl FromIterator<Comparator> for VersionReq {
+    ghost start_gives = { λ it. elim it [ | None ↦ ⊥ | Some made ↦ made.comparators ≡ [] ] };
+    ghost collect_one_gives = {
+        λ before item more after. (more ≡ true) × (after.comparators ≡ before.comparators ++ [ item ])
+    };
+
+    #[partial]
+    #[never_panics]
+    fn from_iter<I>(items: I) -> VersionReq
+    where
+        I: IntoIterator<Item = Comparator> + Drop,
+        I::IntoIter: Drop,
+    {
+        VersionReq { comparators: Vec::from_iter(items) }
+    }
+
+    fn start_collecting() -> Option<VersionReq> {
+        Some(VersionReq::star())
+    }
+
+    fn collect_one(collected: &mut VersionReq, item: Comparator, _more: usize) -> bool {
+        collected.comparators.push(item);
+        true
+    }
+}
+
+impl FromStr for VersionReq {
+    type Err = Error;
+
+    ghost from_str_gives = { λ text result. specs.Reads (λ it. it.comparators) (specs.requirement_of text) result };
+
+    fn from_str(text: &str) -> Result<VersionReq, Error> {
+        requirement(text)
+    }
+}
+
+impl Comparator {
+    /// Reads one comparator.
+    pub fn parse(text: &str) -> Result<Comparator, Error>
+        ensures { specs.Reads (λ it. it) (specs.comparator_of text.now) result }
+    {
+        one_comparator(text)
+    }
+
+    /// The same as for a requirement with only this comparator.
+    pub fn matches(&self, version: &Version) -> bool
+        ensures { result ≡ specs.matches version.now [ self.now ] }
+    {
+        satisfies(version, self) && (version.pre.is_empty() || opts_in(version, self))
+    }
+}
+
+impl FromStr for Comparator {
+    type Err = Error;
+
+    ghost from_str_gives = { λ text result. specs.Reads (λ it. it) (specs.comparator_of text) result };
+
+    fn from_str(text: &str) -> Result<Comparator, Error> {
+        one_comparator(text)
+    }
+}
+
+fn satisfies(version: &Version, comparator: &Comparator) -> bool
+    ensures { result ≡ specs.satisfies version.now comparator.now }
+{
+    match comparator.op {
+        Op::Exact | Op::Wildcard => is_same(version, comparator),
+        Op::Greater => against(version, comparator) == Ordering::Greater,
+        Op::GreaterEq => is_same(version, comparator) || against(version, comparator) == Ordering::Greater,
+        Op::Less => against(version, comparator) == Ordering::Less,
+        Op::LessEq => is_same(version, comparator) || against(version, comparator) == Ordering::Less,
+        Op::Tilde => {
+            version.major == comparator.major
+                && fits(version.minor, comparator.minor)
+                && against(version, comparator) != Ordering::Less
+                && (comparator.patch.is_some() || version.pre.is_empty())
+        }
+        Op::Caret => {
+            version.major == comparator.major
+                && against(version, comparator) != Ordering::Less
+                && (comparator.major > 0
+                    || (fits(version.minor, comparator.minor)
+                        && (is_positive(comparator.minor) || fits(version.patch, comparator.patch))))
+        }
+    }
+}
+
+/// The version's numbers against those that the comparator gives, and after three numbers also the pre-release.
+#[inline]
+fn against(version: &Version, comparator: &Comparator) -> Ordering
+    ensures { result ≡ specs.against version.now comparator.now }
+{
+    if version.major != comparator.major {
+        return numbers(version.major, comparator.major);
+    }
+    let Some(minor) = comparator.minor else {
+        return Ordering::Equal;
+    };
+    if version.minor != minor {
+        return numbers(version.minor, minor);
+    }
+    let Some(patch) = comparator.patch else {
+        return Ordering::Equal;
+    };
+    if version.patch != patch {
+        return numbers(version.patch, patch);
+    }
+    version.pre.cmp(&comparator.pre)
+}
+
+#[inline]
+fn is_same(version: &Version, comparator: &Comparator) -> bool
+    ensures { result ≡ specs.is_same version.now comparator.now }
+{
+    version.major == comparator.major
+        && fits(version.minor, comparator.minor)
+        && fits(version.patch, comparator.patch)
+        && version.pre == comparator.pre
+}
+
+#[inline]
+fn fits(number: u64, given: Option<u64>) -> bool
+    ensures { result ≡ specs.fits number given }
+{
+    match given {
+        Some(given) => number == given,
+        None => true,
+    }
+}
+
+#[inline]
+fn is_positive(given: Option<u64>) -> bool
+    ensures { result ≡ specs.is_positive given }
+{
+    match given {
+        Some(given) => given > 0,
+        None => false,
+    }
+}
+
+#[inline]
+fn opts_in(version: &Version, comparator: &Comparator) -> bool
+    ensures { result ≡ specs.opts_in version.now comparator.now }
+{
+    version.major == comparator.major
+        && comparator.minor == Some(version.minor)
+        && comparator.patch == Some(version.patch)
+        && !comparator.pre.is_empty()
+}

@@ -1,0 +1,197 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading a requirement from left to right, as the Rust crate does.
+
+use crate::error::{Error, Kind, Position};
+use crate::parse::{after, last_read, marked, number};
+use crate::{Comparator, Op, Prerelease, VersionReq};
+
+const MOST_COMPARATORS: usize = 32;
+
+/// The second or the third number of a comparator.
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    Given(u64),
+    Wildcard,
+    Missing,
+}
+
+impl Part {
+    fn number(self) -> Option<u64>
+        ensures { result ≡ specs.number_of self }
+    {
+        match self {
+            Part::Given(number) => Some(number),
+            _ => None,
+        }
+    }
+
+    fn is_wildcard(self) -> bool
+        ensures { result ≡ specs.is_wild self }
+    {
+        match self {
+            Part::Wildcard => true,
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn requirement(text: &str) -> Result<VersionReq, Error>
+    ensures { specs.Reads (λ it. it.comparators) (specs.requirement_of text.now) result }
+{
+    let text = after_spaces(text);
+    if let Some((found, rest)) = after_wildcard(text) {
+        let rest = after_spaces(rest);
+        return if rest.is_empty() {
+            Ok(VersionReq::star())
+        } else if after(rest, b',').is_some() {
+            Err(Error::new(Kind::WildcardNotTheOnlyComparator(found)))
+        } else {
+            Err(Error::new(Kind::UnexpectedAfterWildcard))
+        };
+    }
+    let mut comparators = Vec::new();
+    let mut text = text;
+    'pieces: loop {
+        let (next, last, rest) = match comparator(text) {
+            Ok(it) => it,
+            Err(error) => return Err(lone_wildcard(text).unwrap_or(error)),
+        };
+        comparators.push(next);
+        let rest = after_spaces(rest);
+        let Some(found) = rest.chars().next() else {
+            return Ok(VersionReq { comparators });
+        };
+        let Some(rest) = after(rest, b',') else {
+            return Err(Error::new(Kind::ExpectedCommaFound(last, found)));
+        };
+        if comparators.len() == MOST_COMPARATORS {
+            return Err(Error::new(Kind::ExcessiveComparators));
+        }
+        text = after_spaces(rest);
+    }
+}
+
+/// The error for a `*` among other comparators.
+fn lone_wildcard(text: &str) -> Option<Error> {
+    let (found, rest) = after_wildcard(text)?;
+    let rest = after_spaces(rest);
+    if rest.is_empty() || after(rest, b',').is_some() {
+        Some(Error::new(Kind::WildcardNotTheOnlyComparator(found)))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn one_comparator(text: &str) -> Result<Comparator, Error>
+    ensures { specs.Reads (λ it. it) (specs.comparator_of text.now) result }
+{
+    let (it, last, rest) = comparator(after_spaces(text))?;
+    match after_spaces(rest).chars().next() {
+        Some(found) => Err(Error::new(Kind::UnexpectedCharAfter(last, found))),
+        None => Ok(it),
+    }
+}
+
+/// Gives also which part was the last, for the message of an error.
+fn comparator(text: &str) -> Result<(Comparator, Position, &str), Error>
+    ensures { specs.Reads (λ (it, _, rest). (it, rest.now)) (specs.comparator_at text.now) result }
+{
+    let (op, rest) = operator(text);
+    let (major, rest) = number(after_spaces(rest), Position::Major)?;
+    let (minor, rest) = part(rest, Position::Minor, false)?;
+    let (patch, rest) = part(rest, Position::Patch, minor.is_wildcard())?;
+    let op = match op {
+        Some(op) => op,
+        None => if minor.is_wildcard() || patch.is_wildcard() { Op::Wildcard } else { Op::Caret },
+    };
+    let (pre, last, rest) = match patch {
+        Part::Given(_) => {
+            let (pre, rest) = marked(rest, b'-', true)?;
+            let (build, rest) = marked(rest, b'+', false)?;
+            (pre, last_read(pre, build), rest)
+        }
+        Part::Wildcard => ("", Position::Patch, rest),
+        Part::Missing => ("", if let Part::Missing = minor { Position::Major } else { Position::Minor }, rest),
+    };
+    let pre = Prerelease { text: String::from(pre) };
+    Ok((Comparator { op, major, minor: minor.number(), patch: patch.number(), pre }, last, rest))
+}
+
+/// A number or a wildcard with the dot before it, or nothing if there is no dot.
+fn part(text: &str, position: Position, after_a_wildcard: bool) -> Result<(Part, &str), Error>
+    ensures { specs.Reads (λ (it, rest). (it, rest.now)) (specs.part_at after_a_wildcard text.now) result }
+{
+    let Some(rest) = after(text, b'.') else {
+        return Ok((Part::Missing, text));
+    };
+    if let Some((_, rest)) = after_wildcard(rest) {
+        return Ok((Part::Wildcard, rest));
+    }
+    if after_a_wildcard {
+        return Err(Error::new(Kind::UnexpectedAfterWildcard));
+    }
+    let (number, rest) = number(rest, position)?;
+    Ok((Part::Given(number), rest))
+}
+
+fn operator(text: &str) -> (Option<Op>, &str)
+    ensures { (result.0, result.1.now) ≡ specs.operator text.now }
+{
+    if let Some(rest) = after(text, b'=') {
+        return (Some(Op::Exact), rest);
+    }
+    if let Some(rest) = after(text, b'>') {
+        return match after(rest, b'=') {
+            Some(rest) => (Some(Op::GreaterEq), rest),
+            None => (Some(Op::Greater), rest),
+        };
+    }
+    if let Some(rest) = after(text, b'<') {
+        return match after(rest, b'=') {
+            Some(rest) => (Some(Op::LessEq), rest),
+            None => (Some(Op::Less), rest),
+        };
+    }
+    if let Some(rest) = after(text, b'~') {
+        return (Some(Op::Tilde), rest);
+    }
+    if let Some(rest) = after(text, b'^') {
+        return (Some(Op::Caret), rest);
+    }
+    (None, text)
+}
+
+/// Which wildcard the text starts with, and what follows it.
+fn after_wildcard(text: &str) -> Option<(char, &str)>
+    ensures {
+        elim result [
+          | Some (_, rest) ↦ (specs.starts specs.is_wildcard text.now ≡ true) × (rest.now ≡ drop 1 text.now)
+          | None ↦ specs.starts specs.is_wildcard text.now ≡ false
+        ]
+    }
+{
+    if let Some(rest) = after(text, b'*') {
+        return Some(('*', rest));
+    }
+    if let Some(rest) = after(text, b'x') {
+        return Some(('x', rest));
+    }
+    if let Some(rest) = after(text, b'X') {
+        return Some(('X', rest));
+    }
+    None
+}
+
+fn after_spaces(text: &str) -> &str
+    ensures { result.now ≡ specs.behind specs.is_space text.now }
+{
+    let mut rest = text;
+    'spaces: loop {
+        match after(rest, b' ') {
+            Some(next) => rest = next,
+            None => return rest,
+        }
+    }
+}

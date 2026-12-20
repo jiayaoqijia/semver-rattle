@@ -1,0 +1,39 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text can be split after characters that are one byte each.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, test_in
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.semver.crate.proofs.Places use take_here
+from Rattle.semver.specs.Grammar use all
+from Rattle.semver.specs.Lemmas.Runs use all-both
+from Rattle.semver.specs.Scanning use is_part
+from native.List use get_elem?, length, take
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub after_one : (text : List ℕ) (byte : ℕ)
+    → IsUtf8 text
+    → get_elem? text 0 ≡ some byte
+    → byte < 0x80
+    → IsBoundary text 1
+after_one text byte whole found small = after_ascii text 0 byte (test_in whole) found small
+
+pub after_parts : (text : List ℕ) (n : ℕ)
+    → IsUtf8 text
+    → n ≤ length text
+    → all is_part (take n text) ≡ true
+    → IsBoundary text n
+after_parts text zero _ _ _ = (omega, λ _ h _ _. absurd (omega only h))
+after_parts text (suc n) whole fits parts =
+    let (c, found) = has_some text n (omega only fits) in
+    let last : is_part c ≡ true =
+      grind only (sym (all-both is_part (take n text) [ c ])
+          ∙ ap (all is_part) (sym (take_here text n (suc n) found (omega))) ∙ parts) in
+    after_ascii text n c (test_in whole) found (grind only last)

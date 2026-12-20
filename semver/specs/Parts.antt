@@ -1,0 +1,54 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a parser promises: a result that fits, or that there is none.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.semver.specs.Grammar use is_build, is_digit, is_empty, is_pre_release
+from Rattle.semver.specs.Scanning use is_part, starts
+from Rattle.semver.specs.Text use is_valid, marked, text_of
+from Rattle.semver.types use Version
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Either the value is what was looked for, or nothing is.
+abbrev pub Finds : {V E : Type 0} → (V → Type 0) → Result V E → Type 0
+Finds Fits (Ok value) = Fits value
+Finds {V} Fits (Err _) = (value : V) → Fits value → ⊥
+
+-- A version whose text this is, and whose numbers have 64 bits.
+abbrev pub IsVersion : (text : List ℕ) → Version (List ℕ) (List ℕ) → Type 0
+IsVersion text v =
+    (text_of v ≡ text)
+    × (is_valid v ≡ true)
+    × (v.major < 2 ^ 64)
+    × (v.minor < 2 ^ 64)
+    × (v.patch < 2 ^ 64)
+
+-- ---- For the parts of a text, where `rest` is what comes after one
+
+abbrev pub IsNumber : (text : List ℕ) → ℕ × RefValue (List ℕ) → Type 0
+IsNumber text (n, rest) =
+    (text ≡ of_natural n ++ rest.now) × (starts is_digit rest.now ≡ false) × (n < 2 ^ 64)
+
+abbrev pub IsAfter : (mark : ℕ) (text : List ℕ) → RefValue (List ℕ) → Type 0
+IsAfter mark text rest = text ≡ mark ∷ rest.now
+
+abbrev pub allows : (is_pre : Bool) → List ℕ → Bool
+allows is_pre text = is_empty text || cond is_pre (is_pre_release text) (is_build text)
+
+abbrev pub IsPart : (is_pre : Bool) (text : List ℕ) → RefValue (List ℕ) × RefValue (List ℕ) → Type 0
+IsPart is_pre text (part, rest) =
+    (text ≡ part.now ++ rest.now) × (starts is_part rest.now ≡ false) × (allows is_pre part.now ≡ true)
+
+-- The part comes after a mark. Without a part, there is no mark either.
+abbrev pub IsMarked : (is_pre : Bool) (mark : ℕ) (text : List ℕ) → RefValue (List ℕ) × RefValue (List ℕ) → Type 0
+IsMarked is_pre mark text (part, rest) =
+    (text ≡ marked mark part.now ++ rest.now)
+    × (cond (is_empty part.now) (starts (eqb mark) rest.now) (starts is_part rest.now) ≡ false)
+    × (allows is_pre part.now ≡ true)

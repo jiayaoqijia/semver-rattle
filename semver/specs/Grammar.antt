@@ -1,0 +1,71 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which texts are versions, after Semantic Versioning 2.0.0, https://semver.org/spec/v2.0.0.html.
+-- A text is the list of its bytes.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- ---- Characters
+
+abbrev pub plus : ℕ
+plus = 43
+
+abbrev pub hyphen : ℕ
+hyphen = 45
+
+abbrev pub dot : ℕ
+dot = 46
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+abbrev pub is_letter : ℕ → Bool
+is_letter c = leb 65 c && leb c 90 || leb 97 c && leb c 122
+
+-- One of `[0-9A-Za-z-]`.
+abbrev pub is_identifier_character : ℕ → Bool
+is_identifier_character c = is_digit c || is_letter c || eqb c hyphen
+
+abbrev pub all : (ℕ → Bool) → List ℕ → Bool
+all _ [] = true
+all is (c ∷ rest) = is c && all is rest
+
+-- ---- Identifiers, for sections 9 and 10
+
+abbrev pub in_first : ℕ → List (List ℕ) → List (List ℕ)
+in_first c [] = [ [ c ] ]
+in_first c (first ∷ others) = (c ∷ first) ∷ others
+
+-- What is between the dots. A text with no dot is one identifier.
+abbrev pub identifiers : List ℕ → List (List ℕ)
+identifiers [] = [ [] ]
+identifiers (c ∷ rest) = cond (eqb c dot) ([] ∷ identifiers rest) (in_first c (identifiers rest))
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- "Identifiers MUST comprise only ASCII alphanumerics and hyphens", and "MUST NOT be empty".
+abbrev pub is_identifier : List ℕ → Bool
+is_identifier text = not (is_empty text) && all is_identifier_character text
+
+-- More than one digit, of which the first is 0.
+abbrev pub has_leading_zero : List ℕ → Bool
+has_leading_zero [] = false
+has_leading_zero (first ∷ rest) = eqb first 48 && not (is_empty rest) && all is_digit rest
+
+abbrev pub each : (List ℕ → Bool) → List (List ℕ) → Bool
+each _ [] = true
+each is (text ∷ rest) = is text && each is rest
+
+-- Section 9. "Numeric identifiers MUST NOT include leading zeroes."
+abbrev pub is_pre_release : List ℕ → Bool
+is_pre_release text = each (λ it. is_identifier it && not (has_leading_zero it)) (identifiers text)
+
+-- Section 10, which allows leading zeros.
+abbrev pub is_build : List ℕ → Bool
+is_build text = each is_identifier (identifiers text)

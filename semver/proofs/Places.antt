@@ -1,0 +1,118 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One step of a loop over the places of a text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, nat_cmp, text_cmp
+from Rattle.semver.specs.Grammar use all
+from Rattle.semver.specs.Scanning use behind, front
+from native.Bool use ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, lengths, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub drop_here : (text : List ℕ) (i j : ℕ) {c : ℕ}
+    → get_elem? text i ≡ some c
+    → j ≡ i + 1
+    → drop i text ≡ c ∷ drop j text
+drop_here text i j {c} found next =
+    drop_at text i found ∙ ap (λ n. c ∷ drop n text) (let same : suc i ≡ j = omega only next in same)
+
+pub take_here : (text : List ℕ) (i j : ℕ) {c : ℕ}
+    → get_elem? text i ≡ some c
+    → j ≡ i + 1
+    → take j text ≡ take i text ++ [ c ]
+take_here text i j found next =
+    ap (λ n. take n text) (let same : j ≡ suc i = omega only next in same) ∙ go text i found
+  where
+    go : (text : List ℕ) (i : ℕ) {c : ℕ} → get_elem? text i ≡ some c → take (suc i) text ≡ take i text ++ [ c ]
+    go [] _ found = absurd (grind only found)
+    go (_ ∷ _) zero found = grind only found
+    go (x ∷ rest) (suc i) found = ap (λ it. x ∷ it) (go rest i found)
+
+mod _ (is : ℕ → Bool) (text : List ℕ) (i : ℕ) {c : ℕ} (found : get_elem? text i ≡ some c) where
+  pub run_goes_on : (j : ℕ) → j ≡ i + 1 → is c ≡ true
+      → j + length (front is (drop j text)) ≡ i + length (front is (drop i text))
+  run_goes_on j next holds =
+      let here : length (front is (drop i text)) ≡ suc (length (front is (drop j text))) =
+        ap (λ it. length (front is it)) (drop_here text i j found next) ∙ grind only holds in
+      omega only (here, next)
+
+  pub run_stops : is c ≡ false → i + length (front is (drop i text)) ≡ i
+  run_stops fails =
+      let here : length (front is (drop i text)) ≡ 0 =
+        ap (λ it. length (front is it)) (drop_at text i found) ∙ grind only fails in
+      omega only here
+
+  pub all_goes_on : (j : ℕ) → j ≡ i + 1 → is c ≡ true → all is (drop j text) ≡ all is (drop i text)
+  all_goes_on j next holds = sym (ap (all is) (drop_here text i j found next) ∙ grind only holds)
+
+  pub all_fails : is c ≡ false → all is (drop i text) ≡ false
+  all_fails fails = ap (all is) (drop_at text i found) ∙ grind only fails
+
+  pub behind_goes_on : (j : ℕ) → j ≡ i + 1 → is c ≡ true → behind is (drop j text) ≡ behind is (drop i text)
+  behind_goes_on j next holds = sym (ap (behind is) (drop_here text i j found next) ∙ grind only holds)
+
+  pub behind_here : is c ≡ false → behind is (drop i text) ≡ drop i text
+  behind_here fails =
+      ap (behind is) (drop_at text i found) ∙ grind only fails ∙ sym (drop_at text i found)
+
+mod _ (is : ℕ → Bool) (text : List ℕ) (i : ℕ) (ended : length text ≤ i) where
+  pub run_at_end : i + length (front is (drop i text)) ≡ i
+  run_at_end =
+      let here : length (front is (drop i text)) ≡ 0 =
+        ap (λ it. length (front is it)) (drop_of_length-le text ended) in
+      omega only here
+
+  pub all_at_end : all is (drop i text) ≡ true
+  all_at_end = ap (all is) (drop_of_length-le text ended)
+
+  pub behind_at_end : behind is (drop i text) ≡ drop i text
+  behind_at_end = ap (behind is) (drop_of_length-le text ended) ∙ sym (drop_of_length-le text ended)
+
+-- ---- Two texts side by side
+
+mod _ (one other : List ℕ) (i : ℕ) {c d : ℕ}
+    (found : get_elem? one i ≡ some c) (found' : get_elem? other i ≡ some d) where
+  pub same_goes_on : (j : ℕ) → j ≡ i + 1 → c ≡ d
+      → text_cmp (drop j one) (drop j other) ≡ text_cmp (drop i one) (drop i other)
+  same_goes_on j next same = sym (
+      ap (λ it. text_cmp it (drop i other)) (drop_here one i j found next)
+        ∙ ap (text_cmp (c ∷ drop j one)) (drop_here other i j found' next)
+        ∙ let tie : nat_cmp c d ≡ Equal = grind only same in
+          ap (λ it. and_then it (text_cmp (drop j one) (drop j other))) tie)
+
+  pub differ_here : c ≢ d → text_cmp (drop i one) (drop i other) ≡ cond (ltb c d) Less Greater
+  differ_here apart =
+      ap (λ it. text_cmp it (drop i other)) (drop_at one i found)
+        ∙ ap (text_cmp (c ∷ drop (suc i) one)) (drop_at other i found')
+        ∙ let decided : nat_cmp c d ≡ cond (ltb c d) Less Greater = grind only apart in
+          ap (λ it. and_then it (text_cmp (drop (suc i) one) (drop (suc i) other))) decided
+          ∙ go (ltb c d) _
+    where
+      go : (b : Bool) (rest : Ordering) → and_then (cond b Less Greater) rest ≡ cond b Less Greater
+      go true _ = refl
+      go false _ = refl
+
+pub shorter_first : (one other : List ℕ) (i : ℕ)
+    → i ≤ length one
+    → i ≤ length other
+    → (length one ≤ i) ⊎ (length other ≤ i)
+    → text_cmp (drop i one) (drop i other) ≡ nat_cmp (length one) (length other)
+shorter_first one other zero _ _ ended = go one other ended
+  where
+    go : (one other : List ℕ) → (length one ≤ 0) ⊎ (length other ≤ 0)
+        → text_cmp one other ≡ nat_cmp (length one) (length other)
+    go [] [] _ = refl
+    go [] (_ ∷ rest) _ = grind only lengths
+    go (_ ∷ rest) [] _ = grind only lengths
+    go (_ ∷ _) (_ ∷ _) ended = absurd (grind only (ended, lengths))
+shorter_first [] _ (suc _) h _ _ = absurd (omega only h)
+shorter_first (_ ∷ _) [] (suc _) _ h _ = absurd (omega only h)
+shorter_first (_ ∷ one) (_ ∷ other) (suc i) h k ended =
+    shorter_first one other i (omega only h) (omega only k) (grind only (ended, lengths)) ∙ grind only lengths

@@ -1,0 +1,133 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The newest match among the first versions of a list.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, ordering_cmp, reversed
+from Rattle.semver.specs use matches, version_cmp
+from Rattle.semver.specs.Lemmas.Orders use version_total
+from Rattle.semver.types use Version, req-Comparator as Comparator
+from native.List use get_elem?
+from std.Bool use false, true
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Ver : Type 0
+Ver = Version (List ℕ) (List ℕ)
+
+-- What isn't newer than one version isn't newer than one that is newer still.
+pub still_older : (old new other : Ver)
+    → version_cmp other old ≢ Greater
+    → version_cmp new old ≡ Greater
+    → version_cmp other new ≢ Greater
+still_older old new other older newer h =
+    let turned : version_cmp old new ≡ Less = version_total.antisymm old new ∙ ap reversed newer in
+    let turned' : version_cmp new other ≡ Less = version_total.antisymm new other ∙ ap reversed h in
+    let both = version_total.trans old new other turned turned' in
+    older (version_total.antisymm other old ∙ ap reversed both)
+
+pub not_itself : (it : Ver) → version_cmp it it ≢ Greater
+not_itself it h = go (version_cmp it it) (version_total.antisymm it it) h
+  where
+    go : (order : Ordering) → order ≡ reversed order → order ≡ Greater → ⊥
+    go Less _ k = absurd (grind only k)
+    go Equal _ k = absurd (grind only k)
+    go Greater e _ = absurd (grind only e)
+
+-- The version at the next place is the one that was found there.
+at_next : (versions : List Ver) (i j : ℕ) (it other : Ver)
+    → j < i + 1
+    → get_elem? versions i ≡ some it
+    → get_elem? versions j ≡ some other
+    → (j < i) ⊎ (other ≡ it)
+at_next versions i j it other inside found found' =
+    let cases : (j < i) ⊎ (j ≡ i) = omega only inside in
+    elim cases [
+      | inl before ↦ inl before
+      | inr same ↦ inr (some_same (sym found' ∙ ap (get_elem? versions) same ∙ found))
+    ]
+  where
+    some_same : {a b : Ver} → some a ≡ some b → a ≡ b
+    some_same {a} e = ap (λ it. or_else it) e
+      where
+        or_else : Option Ver → Ver
+        or_else none = a
+        or_else (some it) = it
+
+mod _ (comparators : List (Comparator (List ℕ))) (versions : List Ver) where
+  -- No match before `i` is newer.
+  abbrev pub IsLast : (i : ℕ) → Ver → Type 0
+  IsLast i best =
+      (j : ℕ) (other : Ver) → j < i → get_elem? versions j ≡ some other → matches other comparators ≡ true
+        → version_cmp other best ≢ Greater
+
+  abbrev pub IsNewest : (i : ℕ) → Option ℕ → Type 0
+  IsNewest i (some at) =
+      (best : Ver) × (get_elem? versions at ≡ some best) × (matches best comparators ≡ true) × IsLast i best
+  IsNewest i none =
+      (j : ℕ) (other : Ver) → j < i → get_elem? versions j ≡ some other → matches other comparators ≡ false
+
+  mod _ (i : ℕ) (it : Ver) (found : get_elem? versions i ≡ some it) where
+    pub no_match : (best : Option ℕ) → IsNewest i best → matches it comparators ≡ false → IsNewest (i + 1) best
+    no_match (some at) (best, there, good, last) other =
+        (best, there, good,
+          λ j that inside found' good'. elim (at_next versions i j it that inside found found') [
+            | inl before ↦ last j that before found' good'
+            | inr same ↦ absurd (grind only (other, good', ap (λ it. matches it comparators) same))
+          ])
+    no_match none nothing other =
+        λ j that inside found'. elim (at_next versions i j it that inside found found') [
+          | inl before ↦ nothing j that before found'
+          | inr same ↦ ap (λ it. matches it comparators) same ∙ other
+        ]
+
+    pub first_match : IsNewest i none → matches it comparators ≡ true → IsNewest (i + 1) (some i)
+    first_match nothing good =
+        (it, found, good,
+          λ j that inside found' good'. elim (at_next versions i j it that inside found found') [
+            | inl before ↦ absurd (grind only (nothing j that before found', good'))
+            | inr same ↦ subst (λ that. version_cmp that it ≢ Greater) (sym same) (not_itself it)
+          ])
+
+    pub older_match : (at : ℕ) (best : Ver)
+        → IsNewest i (some at)
+        → get_elem? versions at ≡ some best
+        → version_cmp it best ≢ Greater
+        → IsNewest (i + 1) (some at)
+    older_match at best (best', there, good, last) there' older =
+        let same_best : best' ≡ best = cc only (sym there ∙ there') in
+        (best', there, good,
+          λ j that inside found' good'. elim (at_next versions i j it that inside found found') [
+            | inl before ↦ last j that before found' good'
+            | inr same ↦
+              subst (λ that. version_cmp that best' ≢ Greater) (sym same)
+                (subst (λ best. version_cmp it best ≢ Greater) (sym same_best) older)
+          ])
+
+    pub newer_match : (at : ℕ) (best : Ver)
+        → IsNewest i (some at)
+        → get_elem? versions at ≡ some best
+        → matches it comparators ≡ true
+        → version_cmp it best ≡ Greater
+        → IsNewest (i + 1) (some i)
+    newer_match at best (best', there, _, last) there' good newer =
+        let same_best : best' ≡ best = cc only (sym there ∙ there') in
+        let newer' = ap (version_cmp it) same_best ∙ newer in
+        (it, found, good,
+          λ j that inside found' good'. elim (at_next versions i j it that inside found found') [
+            | inl before ↦ still_older best' it that (last j that before found' good') newer'
+            | inr same ↦ subst (λ that. version_cmp that it ≢ Greater) (sym same) (not_itself it)
+          ])
+
+-- ---- What a comparison with `Greater` says
+
+pub order_is : {order : Ordering} → is_eq (ordering_cmp order Greater) ≡ true → order ≡ Greater
+order_is {order = Less} h = absurd (grind only h)
+order_is {order = Equal} h = absurd (grind only h)
+order_is {order = Greater} _ = refl
+
+pub order_is_not : {order : Ordering} → is_eq (ordering_cmp order Greater) ≡ false → order ≢ Greater
+order_is_not h same = absurd (grind only (h, ap (λ it. is_eq (ordering_cmp it Greater)) same))

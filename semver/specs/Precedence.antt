@@ -1,0 +1,76 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The order of versions, after section 11 of Semantic Versioning 2.0.0.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.core.specs.Traits.Cmp use Greater, Less, Ordering, and_then, bool_cmp, list_cmp, nat_cmp, text_cmp, text_eq
+from Rattle.core.specs.Traits.Hash use State, text, unsigned
+from Rattle.semver.specs.Grammar use all, has_leading_zero, identifiers, is_digit, is_empty
+from Rattle.semver.types use Version
+from native.List use length
+from native.Bool use eqb
+from std.Bool use Bool, cond, not, ◌&&◌
+from std.List use List, map
+
+pub data Identifier : Type 0 where
+  numeric : ℕ → Identifier
+  alphanumeric : List ℕ → Identifier
+
+-- A numeric identifier is a number without leading zeros.
+abbrev pub identifier : List ℕ → Identifier
+identifier text =
+    cond (not (is_empty text) && all is_digit text && not (has_leading_zero text)) (numeric (value_after 0 text))
+      (alphanumeric text)
+
+-- 11.4.1 to 11.4.3: numbers "are compared numerically", others "lexically in ASCII sort order", and a number "always"
+-- has "lower precedence" than a text.
+abbrev pub identifier_cmp : Identifier → Identifier → Ordering
+identifier_cmp (numeric m) (numeric n) = nat_cmp m n
+identifier_cmp (numeric _) (alphanumeric _) = Less
+identifier_cmp (alphanumeric _) (numeric _) = Greater
+identifier_cmp (alphanumeric x) (alphanumeric y) = text_cmp x y
+
+-- 11.3: "a pre-release version has lower precedence than a normal version", whose pre-release is empty here.
+-- 11.4: between two pre-releases, the first identifiers that differ decide, "from left to right". If there are none,
+-- the longer list is greater, by 11.4.4.
+abbrev pub pre_release_cmp : List ℕ → List ℕ → Ordering
+pre_release_cmp x y =
+    and_then (bool_cmp (is_empty x) (is_empty y))
+      (list_cmp identifier_cmp (map identifier (identifiers x)) (map identifier (identifiers y)))
+
+-- 11.2: "Major, minor, and patch versions are always compared numerically", in this order. 11.1 leaves the build out.
+abbrev pub precedence : Version (List ℕ) (List ℕ) → Version (List ℕ) (List ℕ) → Ordering
+precedence v w =
+    and_then (nat_cmp v.major w.major)
+      (and_then (nat_cmp v.minor w.minor)
+        (and_then (nat_cmp v.patch w.patch) (pre_release_cmp v.pre w.pre)))
+
+-- ---- The build, which the standard doesn't order
+
+-- By the number that they stand for, and then by how many there are, as leading zeros are allowed there.
+abbrev pub digits_cmp : List ℕ → List ℕ → Ordering
+digits_cmp x y = and_then (nat_cmp (value_after 0 x) (value_after 0 y)) (nat_cmp (length x) (length y))
+
+-- As the Rust crate does it. Digits come before any other text.
+abbrev pub build_identifier_cmp : List ℕ → List ℕ → Ordering
+build_identifier_cmp x y =
+    cond (all is_digit x) (cond (all is_digit y) (digits_cmp x y) Less) (cond (all is_digit y) Greater (text_cmp x y))
+
+abbrev pub build_cmp : List ℕ → List ℕ → Ordering
+build_cmp x y = list_cmp build_identifier_cmp (identifiers x) (identifiers y)
+
+-- `Ord` for versions: by precedence, and then by the build.
+abbrev pub version_cmp : Version (List ℕ) (List ℕ) → Version (List ℕ) (List ℕ) → Ordering
+version_cmp v w = and_then (precedence v w) (build_cmp v.build w.build)
+
+-- `==` for versions: part by part.
+abbrev pub version_eq : Version (List ℕ) (List ℕ) → Version (List ℕ) (List ℕ) → Bool
+version_eq v w =
+    eqb v.major w.major
+      && (eqb v.minor w.minor && (eqb v.patch w.patch && (text_eq v.pre w.pre && text_eq v.build w.build)))
+
+-- The parts of a version, one after the other.
+abbrev pub version_hash : Version (List ℕ) (List ℕ) → State → State
+version_hash v state = text v.build (text v.pre (unsigned 8 v.patch (unsigned 8 v.minor (unsigned 8 v.major state))))

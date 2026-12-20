@@ -1,0 +1,17 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.example.crate.given use newest-given
+from Rattle.example.crate.proofs.Newest use IsNewest
+from native.List use length
+
+abbrev pub newest {𝓁} : newest-given {𝓁, _}
+newest = record {
+  loop-i = λ now.
+      (now.i ≤ length now.versions.now) × IsNewest now.req.now.comparators now.versions.now now.i now.best;
+  loop-i-measure = λ now. length now.versions - now.i;
+}

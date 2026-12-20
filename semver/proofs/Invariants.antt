@@ -1,0 +1,142 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.core.specs.Traits.Cmp use list_cmp, text_cmp
+from Rattle.semver.crate.given use
+    order-identifiers-given, order-is_number-given, order-next_dot-given, order-texts-given,
+    order-without_zeros-given, parse-are_digits-given, parse-identifiers-given, parse-number-given, parse-run-given,
+    req-impl-VersionReq-matches-given, requirement-after_spaces-given, requirement-requirement-given,
+    show-impl-Display-for-VersionReq-fmt-given
+from Rattle.semver.crate.proofs.Identifiers use Passed
+from Rattle.semver.crate.proofs.Parsing use After
+from Rattle.semver.specs.Grammar use all, has_leading_zero, identifiers, is_digit, is_identifier_character
+from Rattle.semver.specs.Matching use every, opts_in, satisfies, some_one
+from Rattle.semver.specs.Requirements use comparators, is_space, requirement_of
+from Rattle.semver.specs.Rules use by_rule
+from Rattle.semver.specs.Scanning use behind, front, is_zero, no_dot
+from Rattle.semver.specs.Text use more_text, requirement_text
+from native.List use drop, length, take
+from std.Bool use false, true
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+-- ---- Reading
+
+abbrev pub parse-number {𝓁} : parse-number-given {𝓁, _}
+parse-number = record {
+  loop-len = λ now.
+      let done = take now.len now.bytes.now in
+      (now.len ≤ length now.bytes.now)
+      × (all is_digit done ≡ true)
+      × (has_leading_zero done ≡ false)
+      × (now.value ≡ value_after 0 done);
+  loop-len-measure = λ now. length now.bytes - now.len;
+}
+
+abbrev pub parse-identifiers {𝓁} : parse-identifiers-given {𝓁, _}
+parse-identifiers = record {
+  parts = λ now. (now.start ≤ length now.bytes.now) × Passed now.is_pre (take now.start now.bytes.now);
+  parts-measure = λ now. length now.bytes - now.start;
+}
+
+-- Where the run ends stays the same.
+abbrev pub parse-run {𝓁} : parse-run-given {𝓁, _}
+parse-run = record {
+  loop-end = λ now.
+      let ends = λ (at : ℕ). at + length (front is_identifier_character (drop at now.bytes.now)) in
+      (now.end ≤ length now.bytes.now) × (ends now.end ≡ ends now.start);
+  loop-end-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub parse-are_digits {𝓁} : parse-are_digits-given {𝓁, _}
+parse-are_digits = record {
+  loop-i = λ now.
+      let part = take now.end now.bytes.now in
+      (now.i ≤ now.end) × (all is_digit (drop now.i part) ≡ all is_digit (drop now.start part));
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+-- ---- Comparing
+
+abbrev pub order-identifiers {𝓁} : order-identifiers-given {𝓁, _}
+order-identifiers = record {
+  parts = λ now.
+      let from = λ (at : ℕ).
+        list_cmp (by_rule now.is_pre) (identifiers (drop at now.one.now)) (identifiers (drop at now.other.now)) in
+      (now.start ≤ length now.one.now) × (now.start ≤ length now.other.now) × (from now.start ≡ from 0);
+  parts-measure = λ now. length now.one - now.start;
+}
+
+abbrev pub order-next_dot {𝓁} : order-next_dot-given {𝓁, _}
+order-next_dot = record {
+  loop-end = λ now.
+      let ends = λ (at : ℕ). at + length (front no_dot (drop at now.bytes.now)) in
+      (now.end ≤ length now.bytes.now) × (ends now.end ≡ ends now.start);
+  loop-end-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub order-is_number {𝓁} : order-is_number-given {𝓁, _}
+order-is_number = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (all is_digit (drop now.i now.text.now) ≡ all is_digit now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub order-without_zeros {𝓁} : order-without_zeros-given {𝓁, _}
+order-without_zeros = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (behind is_zero (drop now.i now.text.now) ≡ behind is_zero now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub order-texts {𝓁} : order-texts-given {𝓁, _}
+order-texts = record {
+  loop-i = λ now.
+      (now.i ≤ length now.one.now)
+      × (now.i ≤ length now.other.now)
+      × (text_cmp (drop now.i now.one.now) (drop now.i now.other.now) ≡ text_cmp now.one.now now.other.now);
+  loop-i-measure = λ now. length now.one - now.i;
+}
+
+-- ---- Matching
+
+abbrev pub req-impl-VersionReq-matches {𝓁} : req-impl-VersionReq-matches-given {𝓁, _}
+req-impl-VersionReq-matches = record {
+  loop-comparator = λ now.
+      let fits = satisfies now.args.version.now in
+      every fits now.comparator-iterator ≡ every fits now.args.self.now.comparators;
+  loop-comparator-2 = λ now.
+      let opts = opts_in now.args.version.now in
+      some_one opts now.comparator-iterator ≡ some_one opts now.args.self.now.comparators;
+}
+
+-- ---- Reading a requirement
+
+abbrev pub requirement-after_spaces {𝓁} : requirement-after_spaces-given {𝓁, _}
+requirement-after_spaces = record {
+  spaces = λ now. behind is_space now.rest.now ≡ behind is_space now.args.text.now;
+  spaces-measure = λ now. length now.rest.now;
+}
+
+-- The comparators so far and those that the rest of the text stands for.
+abbrev pub requirement-requirement {𝓁} : requirement-requirement-given {𝓁, _}
+requirement-requirement = record {
+  pieces = λ now.
+      (n : ℕ)
+      × (length now.comparators + suc n ≡ 32)
+      × (After now.comparators (comparators (suc n) now.text.now) ≡ requirement_of now.args.text.now);
+  pieces-measure = λ now. 32 - length now.comparators;
+}
+
+-- ---- Writing
+
+abbrev pub show-impl-Display-for-VersionReq-fmt {𝓁} : show-impl-Display-for-VersionReq-fmt-given {𝓁, _}
+show-impl-Display-for-VersionReq-fmt = record {
+  loop-comparator = λ now.
+      now.text ++ more_text now.comparator-iterator ≡ requirement_text now.args.self.now.comparators;
+}

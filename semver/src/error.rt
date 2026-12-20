@@ -1,0 +1,89 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Why a text isn't a version or a requirement. The messages are those of the Rust crate.
+
+use std::fmt::{self, Debug, Display, Formatter};
+
+ghost { from Rattle.std.specs.Fmt use message };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Error {
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Empty,
+    UnexpectedEnd(Position),
+    UnexpectedChar(Position, char),
+    UnexpectedCharAfter(Position, char),
+    ExpectedCommaFound(Position, char),
+    LeadingZero(Position),
+    Overflow(Position),
+    EmptySegment(Position),
+    IllegalCharacter(Position),
+    WildcardNotTheOnlyComparator(char),
+    UnexpectedAfterWildcard,
+    ExcessiveComparators,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Position {
+    Major,
+    Minor,
+    Patch,
+    Pre,
+    Build,
+}
+
+impl Error {
+    pub(crate) fn new(kind: Kind) -> Error {
+        Error { kind }
+    }
+}
+
+impl Position {
+    fn name(self) -> &'static str {
+        match self {
+            Position::Major => "major version number",
+            Position::Minor => "minor version number",
+            Position::Patch => "patch version number",
+            Position::Pre => "pre-release identifier",
+            Position::Build => "build metadata",
+        }
+    }
+}
+
+impl Display for Error {
+    ghost shows = { λ _. Some message };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            Kind::Empty => f.write_str("empty string, expected a semver version"),
+            Kind::UnexpectedEnd(at) => write!(f, "unexpected end of input while parsing {}", at.name()),
+            Kind::UnexpectedChar(at, found) => {
+                write!(f, "unexpected character {:?} while parsing {}", found, at.name())
+            }
+            Kind::UnexpectedCharAfter(at, found) => write!(f, "unexpected character {:?} after {}", found, at.name()),
+            Kind::ExpectedCommaFound(at, found) => write!(f, "expected comma after {}, found {:?}", at.name(), found),
+            Kind::LeadingZero(at) => write!(f, "invalid leading zero in {}", at.name()),
+            Kind::Overflow(at) => write!(f, "value of {} exceeds u64::MAX", at.name()),
+            Kind::EmptySegment(at) => write!(f, "empty identifier segment in {}", at.name()),
+            Kind::IllegalCharacter(at) => write!(f, "unexpected character in {}", at.name()),
+            Kind::WildcardNotTheOnlyComparator(found) => {
+                write!(f, "wildcard req ({}) must be the only comparator in the version req", found)
+            }
+            Kind::UnexpectedAfterWildcard => f.write_str("unexpected character after wildcard in version req"),
+            Kind::ExcessiveComparators => f.write_str("excessive number of version comparators"),
+        }
+    }
+}
+
+impl Debug for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "Error(\"{}\")", self)
+    }
+}
+
+impl std::error::Error for Error {}

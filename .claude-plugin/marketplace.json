@@ -1,0 +1,15 @@
+{
+  "name": "semver-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use semver-rattle, proved semantic versions for Rattle: parse, compare and write versions, and match them against requirements such as ^1.2 as Cargo does.",
+  "plugins": [
+    {
+      "name": "semver-rattle",
+      "source": "./",
+      "description": "Use semver-rattle, proved semantic versions for Rattle: parse, compare and write versions, and match them against requirements such as ^1.2 as Cargo does."
+    }
+  ]
+}

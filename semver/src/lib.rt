@@ -1,0 +1,159 @@
+// Copyright 2026 The semver-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Versions as Semantic Versioning 2.0.0 defines them, and requirements as Cargo reads them, with the interface of the
+//! Rust crate `semver`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod error;
+mod order;
+mod parse;
+mod req;
+mod requirement;
+mod show;
+
+use std::marker::Model;
+use std::str::FromStr;
+
+pub use error::Error;
+pub use req::{Comparator, Op, VersionReq};
+
+/// A version such as `1.2.3-beta.1+linux`.
+#[derive(Clone, Drop)]
+pub struct Version {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub pre: Prerelease,
+    pub build: BuildMetadata,
+}
+
+/// The identifiers after the hyphen, or the empty text. A contract sees the text.
+#[derive(Clone, Drop)]
+pub struct Prerelease {
+    text: String,
+    ghost valid: { specs.allows true text ≡ true },
+}
+
+impl Model for Prerelease {
+    ghost Value = { List ℕ };
+    ghost Prerelease = { λ text. text };
+}
+
+/// The identifiers after the plus sign, or the empty text. A contract sees the text.
+#[derive(Clone, Drop)]
+pub struct BuildMetadata {
+    text: String,
+    ghost valid: { specs.allows false text ≡ true },
+}
+
+impl Model for BuildMetadata {
+    ghost Value = { List ℕ };
+    ghost BuildMetadata = { λ text. text };
+}
+
+impl Version {
+    /// A version with no pre-release and no build metadata.
+    pub const fn new(major: u64, minor: u64, patch: u64) -> Version
+        ensures { result ≡ record { major = major; minor = minor; patch = patch; pre = []; build = [] } }
+    {
+        Version { major, minor, patch, pre: Prerelease::empty(), build: BuildMetadata::empty() }
+    }
+
+    /// Reads a version. The result has this text, or else no version with numbers of 64 bits has it.
+    pub fn parse(text: &str) -> Result<Version, Error>
+        ensures { specs.Finds (specs.IsVersion text.now) result }
+    {
+        parse::version(text)
+    }
+}
+
+impl FromStr for Version {
+    type Err = Error;
+
+    ghost from_str_gives = { λ text result. specs.Finds (specs.IsVersion text) result };
+
+    fn from_str(text: &str) -> Result<Version, Error> {
+        parse::version(text)
+    }
+}
+
+impl Default for Prerelease {
+    ghost is_default = { λ it. it ≡ [] };
+
+    fn default() -> Prerelease {
+        Prerelease::empty()
+    }
+}
+
+impl Prerelease {
+    pub const EMPTY: Prerelease = Prerelease::empty();
+
+    pub const fn empty() -> Prerelease
+        ensures { result ≡ [] }
+    {
+        Prerelease { text: String::new() }
+    }
+
+    /// Reads identifiers with dots between them, or the empty text.
+    pub fn new(text: &str) -> Result<Prerelease, Error>
+        ensures { specs.Finds (λ it. (it ≡ text.now) × (specs.allows true it ≡ true)) result }
+    {
+        let whole = parse::whole(text, true)?;
+        Ok(Prerelease { text: String::from(whole) })
+    }
+
+    pub fn as_str(&self) -> &str
+        ensures same { result.now ≡ self.now }
+        ensures valid { specs.allows true self.now ≡ true }
+    {
+        self.text.as_str()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ specs.is_empty self.now }
+    {
+        self.text.is_empty()
+    }
+}
+
+impl Default for BuildMetadata {
+    ghost is_default = { λ it. it ≡ [] };
+
+    fn default() -> BuildMetadata {
+        BuildMetadata::empty()
+    }
+}
+
+impl BuildMetadata {
+    pub const EMPTY: BuildMetadata = BuildMetadata::empty();
+
+    pub const fn empty() -> BuildMetadata
+        ensures { result ≡ [] }
+    {
+        BuildMetadata { text: String::new() }
+    }
+
+    /// Reads identifiers with dots between them, or the empty text.
+    pub fn new(text: &str) -> Result<BuildMetadata, Error>
+        ensures { specs.Finds (λ it. (it ≡ text.now) × (specs.allows false it ≡ true)) result }
+    {
+        let whole = parse::whole(text, false)?;
+        Ok(BuildMetadata { text: String::from(whole) })
+    }
+
+    pub fn as_str(&self) -> &str
+        ensures same { result.now ≡ self.now }
+        ensures valid { specs.allows false self.now ≡ true }
+    {
+        self.text.as_str()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ specs.is_empty self.now }
+    {
+        self.text.is_empty()
+    }
+}

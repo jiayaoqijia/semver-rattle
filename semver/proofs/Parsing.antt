@@ -1,0 +1,231 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What is read of a requirement, step by step.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.semver.crate.proofs.Reads use front_number, front_part, inner_part, marked_found, unmarked
+from Rattle.semver.specs.Grammar use dot, has_leading_zero, hyphen, is_digit, is_empty, plus
+from Rattle.semver.specs.Lemmas.Digits use canonical, natural_canonical, natural_value
+from Rattle.semver.specs.Lemmas.Runs use behind-starts, front-all, front-behind
+from Rattle.semver.specs.Parts use Finds, IsMarked, IsNumber, allows
+from Rattle.semver.specs.Requirements use
+    Cmp, Read, Reads, after_numbers, comma, comparator_at, comparators, is_space, is_wild, is_wildcard, made,
+    marked_at, number_at, number_of, operator, operator_or, part_at, requirement_of, then
+from Rattle.semver.specs.Scanning use behind, front, is_part, starts
+from Rattle.semver.types use req-Op as Op, requirement-Part as Part
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use drop
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub with_rest : {A : Type 0} → A × RefValue (List ℕ) → A × List ℕ
+with_rest (it, rest) = (it, rest.now)
+
+abbrev pub both_now : RefValue (List ℕ) × RefValue (List ℕ) → List ℕ × List ℕ
+both_now (part, rest) = (part.now, rest.now)
+
+abbrev pub At : List ℕ → RefValue (List ℕ)
+At text = record { now = text }
+
+pub starts_there : (mark : ℕ) (text : List ℕ) → starts (eqb mark) text ≡ true → text ≡ mark ∷ drop 1 text
+starts_there _ [] h = absurd (grind only h)
+starts_there mark (c ∷ rest) h = let same : mark ≡ c = grind only h in ap (λ it. it ∷ rest) (sym same)
+
+not_empty : (text : List ℕ) → text ≢ [] → is_empty text ≡ false
+not_empty [] h = absurd (h refl)
+not_empty (_ ∷ _) _ = refl
+
+-- ---- A number
+
+abbrev is_good : List ℕ → Bool
+is_good digits = not (is_empty digits) && (not (has_leading_zero digits) && ltb (value_after 0 digits) (2 ^ 64))
+
+pub number_reads : {E : Type 0} (text : List ℕ) (result : Result (ℕ × RefValue (List ℕ)) E)
+    → Finds (IsNumber text) result
+    → Reads with_rest (number_at text) result
+number_reads text (Ok (n, rest)) h =
+    let (digits, left) = front_number text (n, rest) h in
+    let value : value_after 0 (front is_digit text) ≡ n = ap (value_after 0) digits ∙ natural_value n in
+    let (some_digit, short) = natural_canonical n in
+    let good : is_good (front is_digit text) ≡ true =
+      grind only (ap is_empty digits ∙ some_digit, ap has_leading_zero digits ∙ short, value, h.2) in
+    rw good (ap₂ (λ n rest. some (n, rest)) value left)
+number_reads text (Err _) h = go (is_good (front is_digit text)) refl
+  where
+    go : (b : Bool) → is_good (front is_digit text) ≡ b → number_at text ≡ none
+    go false e = rw e refl
+    go true e =
+        let digits = front is_digit text in
+        let same = canonical digits (front-all is_digit text) (grind only e) (grind only e) in
+        absurd (h (value_after 0 digits, At (behind is_digit text))
+          (sym (front-behind is_digit text) ∙ ap (λ it. it ++ behind is_digit text) (sym same),
+            behind-starts is_digit text,
+            grind only e))
+
+-- ---- A part after its mark
+
+pub marked_reads : {E : Type 0} (is_pre : Bool) (mark : ℕ) (text : List ℕ)
+    (result : Result (RefValue (List ℕ) × RefValue (List ℕ)) E)
+    → Finds (IsMarked is_pre mark text) result
+    → Reads both_now (marked_at is_pre mark text) result
+marked_reads {E} is_pre mark text result h = go (starts (eqb mark) text) refl result h
+  where
+    rest : List ℕ
+    rest = drop 1 text
+    is_fine : Bool
+    is_fine = not (is_empty (front is_part rest)) && allows is_pre (front is_part rest)
+    go : (b : Bool) → starts (eqb mark) text ≡ b
+        → (result : Result (RefValue (List ℕ) × RefValue (List ℕ)) E)
+        → Finds (IsMarked is_pre mark text) result
+        → Reads both_now (marked_at is_pre mark text) result
+    go false e (Ok it) h =
+        let same = unmarked is_pre mark text it e h in
+        rw e (ap₂ (λ part rest. some (part, rest)) (sym same.0) (sym same.1))
+    go false e (Err _) h = absurd (h (At [], At text) (refl, e, refl))
+    go true e (Ok it) h =
+        let there = starts_there mark text e in
+        let (more, part) = inner_part is_pre mark text rest it there h in
+        let same = front_part is_pre rest it part in
+        let fine : is_fine ≡ true =
+          rw same.0 (grind only (part.2, not_empty it.0.now more)) in
+        rw (e, fine) (ap₂ (λ part rest. some (part, rest)) same.0 same.1)
+    go true e (Err _) h = by_fine is_fine refl
+      where
+        by_fine : (b : Bool) → is_fine ≡ b → marked_at is_pre mark text ≡ none
+        by_fine false f = rw (e, f) refl
+        by_fine true f =
+            let it : RefValue (List ℕ) × RefValue (List ℕ) = (At (front is_part rest), At (behind is_part rest)) in
+            absurd (h it (marked_found is_pre mark text rest it (starts_there mark text e) (grind only f)
+              (sym (front-behind is_part rest), behind-starts is_part rest, grind only f)))
+
+-- ---- Two more numbers
+
+-- ---- Several comparators
+
+abbrev pub After : (done : List Cmp) → Option (List Cmp) → Option (List Cmp)
+After done more = then more λ more. some (done ++ more)
+
+pub one_more : (done : List Cmp) (it : Cmp) (more : Option (List Cmp))
+    → After done (then more λ more. some (it ∷ more)) ≡ After (done ++ [ it ]) more
+one_more done it none = refl
+one_more done it (some more) = ap some (sym (append_assoc done [ it ] more))
+
+pub after_nothing : (more : Option (List Cmp)) → After [] more ≡ more
+after_nothing none = refl
+after_nothing (some _) = refl
+
+pub next_piece : (done : List Cmp) (n : ℕ) (text rest rest' : List ℕ) (it : Cmp)
+    → comparator_at text ≡ some (it, rest)
+    → behind is_space rest ≡ comma ∷ rest'
+    → After done (comparators (suc n) text) ≡ After (done ++ [ it ]) (comparators n (behind is_space rest'))
+next_piece done n text rest rest' it read more =
+    rw (read, more) (one_more done it (comparators n (behind is_space rest')))
+
+-- ---- One comparator
+
+pub read_ok : {V E A : Type 0} {view : V → A} {expected : Option A} {result : Result V E} {value : V}
+    → Reads view expected result
+    → result ≡ Ok value
+    → expected ≡ some (view value)
+read_ok {view = view} {expected} h is = subst (Reads view expected) is h
+
+pub read_err : {V E A : Type 0} {view : V → A} {expected : Option A} {result : Result V E} {error : E}
+    → Reads view expected result
+    → result ≡ Err error
+    → expected ≡ none
+read_err {view = view} {expected} h is = subst (Reads view expected) is h
+
+pub goes_to : {A B : Type 0} (next : A → Option B) {it : Option A} {value : A} → it ≡ some value
+      → then it next ≡ next value
+goes_to next e = ap (λ it. then it next) e
+
+pub fails_at : {A B : Type 0} (next : A → Option B) {it : Option A} → it ≡ none → then it next ≡ none
+fails_at next e = ap (λ it. then it next) e
+
+-- What is left to do after each number.
+abbrev pub from_patch : Option Op → ℕ → Part → List ℕ → Read Cmp
+from_patch op major minor text =
+    then (part_at (is_wild minor) text) λ (patch, text). after_numbers (made op major minor patch) patch text
+
+abbrev pub from_minor : Option Op → ℕ → List ℕ → Read Cmp
+from_minor op major text = then (part_at false text) λ (minor, text). from_patch op major minor text
+
+pub from_major : (text : List ℕ) (op : Option Op) (rest rest' : List ℕ)
+    → (op, rest) ≡ operator text
+    → rest' ≡ behind is_space rest
+    → comparator_at text ≡ then (number_at rest') λ (major, text). from_minor op major text
+from_major text op rest rest' e e' = rw (sym e, e') refl
+
+pub made_same : (op : Option Op) (major : ℕ) (minor patch : Part) (pre : List ℕ) (op' : Op) (minor' patch' : Option ℕ)
+    (pre' : List ℕ)
+    → op' ≡ operator_or op (is_wild minor || is_wild patch)
+    → minor' ≡ number_of minor
+    → patch' ≡ number_of patch
+    → pre' ≡ pre
+    → made op major minor patch pre ≡ record { op = op'; major = major; minor = minor'; patch = patch'; pre = pre' }
+made_same op major minor patch pre op' minor' patch' pre' e1 e2 e3 e4 =
+    λ i. record { op = sym e1 i; major = major; minor = sym e2 i; patch = sym e3 i; pre = sym e4 i }
+
+pub part_number : (after_wildcard : Bool) (text rest : List ℕ)
+    → text ≡ dot ∷ rest
+    → starts is_wildcard rest ≡ false
+    → after_wildcard ≡ false
+    → part_at after_wildcard text ≡ then (number_at rest) λ (n, rest). some (Part.Given n, rest)
+part_number after_wildcard text rest e no_wildcard not_after = rw (e, no_wildcard, not_after) refl
+
+abbrev Text : Type 0
+Text = RefValue (List ℕ)
+
+mod _ (text : List ℕ) (op : Option Op) (after_op start : List ℕ) (major : ℕ × Text) (minor : Part × Text) where
+  pub to_patch : (op, after_op) ≡ operator text
+      → start ≡ behind is_space after_op
+      → number_at start ≡ some (major.0, major.1.now)
+      → part_at false major.1.now ≡ some (minor.0, minor.1.now)
+      → comparator_at text ≡ from_patch op major.0 minor.0 minor.1.now
+  to_patch e e' k k' =
+      from_major text op after_op start e e'
+        ∙ goes_to (λ (major, text). from_minor op major text) k
+        ∙ goes_to (λ (minor, text). from_patch op major.0 minor text) k'
+
+  pub to_tail : (patch : Part × Text)
+      → (op, after_op) ≡ operator text
+      → start ≡ behind is_space after_op
+      → number_at start ≡ some (major.0, major.1.now)
+      → part_at false major.1.now ≡ some (minor.0, minor.1.now)
+      → part_at (is_wild minor.0) minor.1.now ≡ some (patch.0, patch.1.now)
+      → comparator_at text ≡ after_numbers (made op major.0 minor.0 patch.0) patch.0 patch.1.now
+  to_tail patch e e' k k' k'' =
+      to_patch e e' k k'
+        ∙ goes_to (λ (patch, text). after_numbers (made op major.0 minor.0 patch) patch text) k''
+
+pub given_tail : (with_pre : List ℕ → Cmp) (patch : Part) (n : ℕ)
+    (text pre after_pre build after_build pre_text left : List ℕ)
+    → patch ≡ Part.Given n
+    → marked_at true hyphen text ≡ some (pre, after_pre)
+    → marked_at false plus after_pre ≡ some (build, after_build)
+    → pre_text ≡ pre
+    → left ≡ after_build
+    → after_numbers with_pre patch text ≡ some (with_pre pre_text, left)
+given_tail with_pre patch n text pre after_pre build after_build pre_text left is k k' same same' =
+    rw (is, same, same')
+      (goes_to (λ (pre, text). then (marked_at false plus text) λ (_, text). some (with_pre pre, text)) k
+        ∙ goes_to (λ (_, text). some (with_pre pre, text)) k')
+
+-- ---- The start and the end of the list
+
+pub several : (text start : List ℕ)
+    → start ≡ behind is_space text
+    → starts is_wildcard start ≡ false
+    → requirement_of text ≡ comparators 32 start
+several text start e other = rw (sym e, other) refl
+
+pub not_last : (n : ℕ) → 0 < n → (m : ℕ) × (n ≡ suc m)
+not_last zero h = absurd (omega only h)
+not_last (suc m) _ = (m, refl)

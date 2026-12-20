@@ -1,0 +1,421 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the functions of `order` compute, one identifier after the other.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.core.specs.Numbers.Decimal use of_natural, value_after
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, list_cmp, nat_cmp, text_cmp
+from Rattle.semver.specs.Grammar use all, dot, identifiers, in_first, is_digit
+from Rattle.semver.specs.Lemmas.Digits use canonical
+from Rattle.semver.specs.Lemmas.Orders use
+    build_identifier_tells, identifier_tells, some_identifier, written, written_back
+from Rattle.semver.specs.Lemmas.Runs use behind-starts, front-all, front-behind
+from Rattle.semver.specs.Precedence use digits_cmp, identifier, identifier_cmp, pre_release_cmp
+from Rattle.semver.specs.Rules use by_rule, is_number
+from Rattle.semver.specs.Scanning use behind, front, is_zero, no_dot, starts
+from native.Bool use eqb
+from native.List use drop, drop-drop, drop-take, get_elem?, length, lengths, take
+from native.Nat use mul-le-mul_right, one-mul, pow-le-pow_right
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, append-nil, append_assoc, map, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The value of digits
+
+low : (n : ℕ) (text : List ℕ) → n * 10 ^ length text ≤ value_after n text
+low n [] = omega
+low n (c ∷ rest) =
+    let later = low (n * 10 + (c - 48)) rest in
+    let more = mul-le-mul_right (10 ^ length rest) (let it : n * 10 ≤ n * 10 + (c - 48) = omega in it) in
+    let same : n * 10 ^ length (c ∷ rest) ≡ n * 10 * 10 ^ length rest = grind in
+    omega only (later, more, same)
+
+high : (n : ℕ) (text : List ℕ) → all is_digit text ≡ true → value_after n text < (n + 1) * 10 ^ length text
+high n [] _ = omega
+high n (c ∷ rest) h =
+    let is : is_digit c ≡ true = grind only h in
+    let later = high (n * 10 + (c - 48)) rest (grind only h) in
+    let most : n * 10 + (c - 48) + 1 ≤ (n + 1) * 10 = grind only is in
+    let more = mul-le-mul_right (10 ^ length rest) most in
+    let same : (n + 1) * 10 ^ length (c ∷ rest) ≡ (n + 1) * 10 * 10 ^ length rest = grind in
+    omega only (later, more, same)
+
+behind_value : (text : List ℕ) → value_after 0 (behind is_zero text) ≡ value_after 0 text
+behind_value [] = refl
+behind_value (c ∷ rest) = go (eqb c 48) refl (behind_value rest)
+  where
+    go : (b : Bool) → eqb c 48 ≡ b → value_after 0 (behind is_zero rest) ≡ value_after 0 rest
+        → value_after 0 (behind is_zero (c ∷ rest)) ≡ value_after 0 (c ∷ rest)
+    go true e later =
+        let none : 0 ≡ 0 * 10 + (c - 48) = grind only e in rw e (later ∙ ap (λ n. value_after n rest) none)
+    go false e _ = rw e refl
+
+behind_digits : (text : List ℕ) → all is_digit text ≡ true → all is_digit (behind is_zero text) ≡ true
+behind_digits [] _ = refl
+behind_digits (c ∷ rest) h = grind only (h, behind_digits rest)
+
+-- Of two numbers without leading zeros, the shorter is the smaller.
+shorter_less : (x y : List ℕ)
+    → all is_digit x ≡ true
+    → all is_digit y ≡ true
+    → starts is_zero y ≡ false
+    → length x < length y
+    → value_after 0 x < value_after 0 y
+shorter_less _ [] _ _ _ h = absurd (grind only (h, lengths))
+shorter_less x (c ∷ y) h k first less =
+    let is : is_digit c ≡ true = grind only k in
+    let some : 1 ≤ 0 * 10 + (c - 48) = grind only (is, first) in
+    let least = mul-le-mul_right (10 ^ length y) some in
+    let one : 1 * 10 ^ length y ≡ 10 ^ length y = one-mul (10 ^ length y) in
+    let power : 10 ^ length x ≤ 10 ^ length y =
+      let fits : length x ≤ length y = grind only (less, lengths) in pow-le-pow_right omega fits in
+    let top : value_after 0 x < 1 * 10 ^ length x = high 0 x h in
+    let one' : 1 * 10 ^ length x ≡ 10 ^ length x = one-mul (10 ^ length x) in
+    let bottom = low (0 * 10 + (c - 48)) y in
+    omega only (least, one, power, top, one', bottom)
+
+regroup : (r s t : Ordering) → and_then (and_then r s) t ≡ and_then r (and_then s t)
+regroup Less _ _ = refl
+regroup Equal _ _ = refl
+regroup Greater _ _ = refl
+
+pub then_equal : (r : Ordering) → and_then r Equal ≡ r
+then_equal Less = refl
+then_equal Equal = refl
+then_equal Greater = refl
+
+-- Digits of one length are in the order of their values.
+same_length : (x y : List ℕ) (m n : ℕ)
+    → all is_digit x ≡ true
+    → all is_digit y ≡ true
+    → length x ≡ length y
+    → nat_cmp (value_after m x) (value_after n y) ≡ and_then (nat_cmp m n) (text_cmp x y)
+same_length [] [] m n _ _ _ = sym (then_equal (nat_cmp m n))
+same_length [] (_ ∷ _) _ _ _ _ e = absurd (grind only (e, lengths))
+same_length (_ ∷ _) [] _ _ _ _ e = absurd (grind only (e, lengths))
+same_length (c ∷ x) (d ∷ y) m n h k e =
+    let is_c : is_digit c ≡ true = grind only h in
+    let is_d : is_digit d ≡ true = grind only k in
+    let here : nat_cmp (m * 10 + (c - 48)) (n * 10 + (d - 48)) ≡ and_then (nat_cmp m n) (nat_cmp c d) =
+      one_digit is_c is_d in
+    same_length x y (m * 10 + (c - 48)) (n * 10 + (d - 48)) (grind only h) (grind only k) (grind only (e, lengths))
+      ∙ ap (λ it. and_then it (text_cmp x y)) here
+      ∙ regroup (nat_cmp m n) (nat_cmp c d) (text_cmp x y)
+  where
+    one_digit : is_digit c ≡ true → is_digit d ≡ true
+        → nat_cmp (m * 10 + (c - 48)) (n * 10 + (d - 48)) ≡ and_then (nat_cmp m n) (nat_cmp c d)
+    one_digit is_c is_d = grind only (is_c, is_d)
+
+abbrev short : List ℕ → List ℕ
+short text = behind is_zero text
+
+pub digits_differ : (x y : List ℕ)
+    → all is_digit x ≡ true
+    → all is_digit y ≡ true
+    → length (short x) ≢ length (short y)
+    → digits_cmp x y ≡ nat_cmp (length (short x)) (length (short y))
+digits_differ x y h k apart =
+    let cases : (length (short x) < length (short y)) ⊎ (length (short y) < length (short x)) = omega only apart in
+    elim cases [
+      | inl less ↦
+        let values =
+          shorter_less (short x) (short y) (behind_digits x h) (behind_digits y k) (behind-starts is_zero y) less in
+        grind only (less, values, behind_value x, behind_value y)
+      | inr less ↦
+        let values =
+          shorter_less (short y) (short x) (behind_digits y k) (behind_digits x h) (behind-starts is_zero x) less in
+        grind only (less, values, behind_value x, behind_value y)
+    ]
+
+pub digits_same : (x y : List ℕ)
+    → all is_digit x ≡ true
+    → all is_digit y ≡ true
+    → length (short x) ≡ length (short y)
+    → digits_cmp x y ≡ and_then (text_cmp (short x) (short y)) (nat_cmp (length x) (length y))
+digits_same x y h k same =
+    let values = same_length (short x) (short y) 0 0 (behind_digits x h) (behind_digits y k) same in
+    ap (λ it. and_then it (nat_cmp (length x) (length y)))
+      (ap (λ n. nat_cmp n (value_after 0 y)) (sym (behind_value x))
+        ∙ ap (nat_cmp (value_after 0 (short x))) (sym (behind_value y))
+        ∙ values)
+
+-- ---- One identifier
+
+-- Without leading zeros, the same value means the same digits.
+no_more : (x y : List ℕ)
+    → is_number true x ≡ true
+    → is_number true y ≡ true
+    → digits_cmp x y ≡ nat_cmp (value_after 0 x) (value_after 0 y)
+no_more x y h k = go (nat_cmp (value_after 0 x) (value_after 0 y)) refl
+  where
+    go : (r : Ordering) → nat_cmp (value_after 0 x) (value_after 0 y) ≡ r
+        → and_then r (nat_cmp (length x) (length y)) ≡ r
+    go Less _ = refl
+    go Greater _ = refl
+    go Equal e =
+        let value : value_after 0 x ≡ value_after 0 y = grind only e in
+        let same : x ≡ y =
+          sym (canonical x (grind only h) (grind only h) (grind only h))
+            ∙ ap of_natural value
+            ∙ canonical y (grind only k) (grind only k) (grind only k) in
+        let long = ap length same in
+        grind only long
+
+pub both_numbers : (is_pre : Bool) (x y : List ℕ)
+    → is_number is_pre x ≡ true
+    → is_number is_pre y ≡ true
+    → (all is_digit x ≡ true) × (all is_digit y ≡ true) × (by_rule is_pre x y ≡ digits_cmp x y)
+both_numbers true x y h k =
+    (grind only h, grind only k,
+      let values : by_rule true x y ≡ nat_cmp (value_after 0 x) (value_after 0 y) = rw (h, k) refl in
+      values ∙ sym (no_more x y h k))
+both_numbers false x y h k = (h, k, rw (h, k) refl)
+
+pub no_numbers : (is_pre : Bool) (x y : List ℕ)
+    → is_number is_pre x ≡ false
+    → is_number is_pre y ≡ false
+    → by_rule is_pre x y ≡ text_cmp x y
+no_numbers true x y h k = rw (h, k) refl
+no_numbers false x y h k = rw (h, k) refl
+
+pub number_first : (is_pre : Bool) (x y : List ℕ)
+    → is_number is_pre x ≡ true
+    → is_number is_pre y ≡ false
+    → by_rule is_pre x y ≡ Less
+number_first true x y h k = rw (h, k) refl
+number_first false x y h k = rw (h, k) refl
+
+pub number_second : (is_pre : Bool) (x y : List ℕ)
+    → is_number is_pre x ≡ false
+    → is_number is_pre y ≡ true
+    → by_rule is_pre x y ≡ Greater
+number_second true x y h k = rw (h, k) refl
+number_second false x y h k = rw (h, k) refl
+
+rule_tells : (is_pre : Bool) (x y : List ℕ) → by_rule is_pre x y ≡ Equal → x ≡ y
+rule_tells true x y e =
+    sym (written_back x) ∙ ap written (identifier_tells (identifier x) (identifier y) e) ∙ written_back y
+rule_tells false x y e = build_identifier_tells x y e
+
+-- ---- The identifiers of a text, by positions
+
+first_of : (run rest : List ℕ) → all no_dot run ≡ true → identifiers (run ++ (dot ∷ rest)) ≡ run ∷ identifiers rest
+first_of [] _ _ = refl
+first_of (c ∷ run) rest h =
+    let here : eqb c dot ≡ false = grind only h in
+    rw here (ap (in_first c) (first_of run rest (grind only h)))
+
+only_one : (run : List ℕ) → all no_dot run ≡ true → identifiers run ≡ [ run ]
+only_one [] _ = refl
+only_one (c ∷ run) h =
+    let here : eqb c dot ≡ false = grind only h in
+    rw here (ap (in_first c) (only_one run (grind only h)))
+
+cut_front : (xs ys : List ℕ) (n : ℕ) → n ≡ length xs → (take n (xs ++ ys) ≡ xs) × (drop n (xs ++ ys) ≡ ys)
+cut_front [] ys n e = (ap (λ n. take n ys) e, ap (λ n. drop n ys) e)
+cut_front (x ∷ xs) ys zero e = absurd (grind only (e, lengths))
+cut_front (x ∷ xs) ys (suc n) e =
+    let later = cut_front xs ys n (grind only (e, lengths)) in (ap (λ it. x ∷ it) later.0, later.1)
+
+mod _ (text : List ℕ) (start end : ℕ) (fits : start ≤ length text)
+    (e : end ≡ start + length (front no_dot (drop start text))) where
+  abbrev left : List ℕ
+  left = drop start text
+
+  abbrev run : List ℕ
+  run = front no_dot left
+
+  long : length text ≡ start + length left
+  long = grind only (lengths, fits)
+
+  parts : run ++ behind no_dot left ≡ left
+  parts = front-behind no_dot left
+
+  abbrev here : List ℕ
+  here = drop start (take end text)
+
+  taken : here ≡ run
+  taken =
+      let count : end - start ≡ length run = omega only e in
+      drop-take start end text
+        ∙ ap (take (end - start)) (sym parts) ∙ (cut_front run (behind no_dot left) (end - start) count).0
+
+  abbrev Next : Type 0
+  Next =
+      (start ≤ end) × (end ≤ length text)
+      × ((end ≡ length text) → identifiers left ≡ [ here ])
+      × ((end ≢ length text)
+        → (end + 1 ≤ length text)
+          × (identifiers left ≡ here ∷ identifiers (drop (end + 1) text)))
+
+  next_of : (rest : List ℕ) → behind no_dot left ≡ rest → Next
+  next_of [] none =
+      let whole : run ≡ left = sym (append-nil run) ∙ ap (λ it. run ++ it) (sym none) ∙ parts in
+      let at_end : end ≡ length text = omega only (e, long, ap length whole) in
+      (omega only e, omega only at_end,
+        (λ _. ap identifiers (sym whole) ∙ only_one run (front-all no_dot left) ∙ ap (λ it. [ it ]) (sym taken)),
+        λ other. absurd (other at_end))
+  next_of (c ∷ rest) left_over =
+      let mark : c ≡ dot = grind only (behind-starts no_dot left, ap (starts no_dot) left_over) in
+      let there : dot ∷ rest ≡ behind no_dot left = cc only (mark, left_over) in
+      let whole : run ++ (dot ∷ rest) ≡ left = ap (λ it. run ++ it) there ∙ parts in
+      let more : length left ≡ length run + suc (length rest) = sym (ap length whole) ∙ grind only lengths in
+      let place : end + 1 ≡ start + (length run + 1) = omega only e in
+      let after : drop (end + 1) text ≡ rest =
+        ap (λ n. drop n text) place
+          ∙ sym (drop-drop (length run + 1) start text)
+          ∙ ap (drop (length run + 1)) (sym whole ∙ sym (append_assoc run [ dot ] rest))
+          ∙ (cut_front (run ++ [ dot ]) rest (length run + 1) (grind only lengths)).1 in
+      let room : end + 1 ≤ length text = omega only (e, long, more) in
+      (omega only e, omega only room, (λ at_end. absurd (omega only (room, at_end))),
+        λ _.
+          (room,
+            ap identifiers (sym whole) ∙ first_of run rest (front-all no_dot left)
+              ∙ ap (λ it. it ∷ identifiers rest) (sym taken)
+              ∙ ap (λ it. here ∷ identifiers it) (sym after)))
+
+  -- The identifier that starts here, and what follows its dot.
+  pub next_identifier : Next
+  next_identifier = next_of (behind no_dot left) refl
+
+-- ---- One identifier after the other
+
+abbrev lists : (is_pre : Bool) → List ℕ → List ℕ → Ordering
+lists is_pre x y = list_cmp (by_rule is_pre) (identifiers x) (identifiers y)
+
+pub not_equal_first : (r s : Ordering) → r ≢ Equal → and_then r s ≡ r
+not_equal_first Less _ _ = refl
+not_equal_first Equal _ h = absurd (h refl)
+not_equal_first Greater _ _ = refl
+
+mod _ (is_pre : Bool) (one other : List ℕ) (start end end' : ℕ)
+    (fits : start ≤ length one) (fits' : start ≤ length other)
+    (e : end ≡ start + length (front no_dot (drop start one)))
+    (e' : end' ≡ start + length (front no_dot (drop start other))) where
+  abbrev first : List ℕ
+  first = drop start (take end one)
+
+  abbrev first' : List ℕ
+  first' = drop start (take end' other)
+
+  pub differ : by_rule is_pre first first' ≢ Equal
+      → lists is_pre (drop start one) (drop start other) ≡ by_rule is_pre first first'
+  differ apart = go (split one start end fits e) (split other start end' fits' e')
+    where
+      split : (text : List ℕ) (start end : ℕ) → start ≤ length text
+          → end ≡ start + length (front no_dot (drop start text))
+          → (more : List (List ℕ)) × (identifiers (drop start text) ≡ drop start (take end text) ∷ more)
+      split text start end fits e =
+          let all = next_identifier text start end fits e in
+          let cases : (end ≡ length text) ⊎ (end ≢ length text) = same_or_not end (length text) in
+          elim cases [
+            | inl at_end ↦ ([], all.2 at_end)
+            | inr before ↦ (identifiers (drop (end + 1) text), (all.3 before).1)
+          ]
+      go : (more : List (List ℕ)) × (identifiers (drop start one) ≡ first ∷ more)
+          → (more : List (List ℕ)) × (identifiers (drop start other) ≡ first' ∷ more)
+          → lists is_pre (drop start one) (drop start other) ≡ by_rule is_pre first first'
+      go (more, is) (more', is') =
+          ap (λ it. list_cmp (by_rule is_pre) it (identifiers (drop start other))) is
+            ∙ ap (list_cmp (by_rule is_pre) (first ∷ more)) is'
+            ∙ not_equal_first (by_rule is_pre first first') (list_cmp (by_rule is_pre) more more') apart
+
+  mod _ (equal : by_rule is_pre first first' ≡ Equal) where
+    -- The same identifier ends at the same place.
+    pub same_end : end ≡ end'
+    same_end =
+        let a = taken one start end fits e in
+        let b = taken other start end' fits' e' in
+        let same = sym a ∙ rule_tells is_pre first first' equal ∙ b in
+        omega only (ap length same, e, e')
+
+    pub both_end : end ≡ length one → end' ≡ length other → lists is_pre (drop start one) (drop start other) ≡ Equal
+    both_end h k =
+        ap (λ it. list_cmp (by_rule is_pre) it (identifiers (drop start other)))
+          ((next_identifier one start end fits e).2 h)
+          ∙ ap (list_cmp (by_rule is_pre) [ first ]) ((next_identifier other start end' fits' e').2 k)
+          ∙ ap (λ it. and_then it Equal) equal
+
+    pub one_ends : end ≡ length one → end' ≢ length other → lists is_pre (drop start one) (drop start other) ≡ Less
+    one_ends h k =
+        ap (λ it. list_cmp (by_rule is_pre) it (identifiers (drop start other)))
+          ((next_identifier one start end fits e).2 h)
+          ∙ ap (list_cmp (by_rule is_pre) [ first ]) ((next_identifier other start end' fits' e').3 k).1
+          ∙ ap (λ it. and_then it (list_cmp (by_rule is_pre) [] (identifiers (drop (end' + 1) other)))) equal
+          ∙ some_left (identifiers (drop (end' + 1) other)) (some_identifier (drop (end' + 1) other))
+      where
+        some_left : (more : List (List ℕ)) → more ≢ [] → list_cmp (by_rule is_pre) [] more ≡ Less
+        some_left [] h = absurd (h refl)
+        some_left (_ ∷ _) _ = refl
+
+    pub other_ends : end ≢ length one → end' ≡ length other → lists is_pre (drop start one) (drop start other) ≡ Greater
+    other_ends h k =
+        ap (λ it. list_cmp (by_rule is_pre) it (identifiers (drop start other)))
+            ((next_identifier one start end fits e).3 h).1
+          ∙ ap (list_cmp (by_rule is_pre) (first ∷ identifiers (drop (end + 1) one)))
+            ((next_identifier other start end' fits' e').2 k)
+          ∙ ap (λ it. and_then it (list_cmp (by_rule is_pre) (identifiers (drop (end + 1) one)) [])) equal
+          ∙ some_left (identifiers (drop (end + 1) one)) (some_identifier (drop (end + 1) one))
+      where
+        some_left : (more : List (List ℕ)) → more ≢ [] → list_cmp (by_rule is_pre) more [] ≡ Greater
+        some_left [] h = absurd (h refl)
+        some_left (_ ∷ _) _ = refl
+
+    pub both_go_on : end ≢ length one → end' ≢ length other
+        → (end + 1 ≤ length one) × (end + 1 ≤ length other)
+          × (lists is_pre (drop (end + 1) one) (drop (end + 1) other)
+            ≡ lists is_pre (drop start one) (drop start other))
+    both_go_on h k =
+        let mine = (next_identifier one start end fits e).3 h in
+        let its = (next_identifier other start end' fits' e').3 k in
+        (mine.0, omega only (its.0, same_end),
+          sym (ap (λ it. list_cmp (by_rule is_pre) it (identifiers (drop start other))) mine.1
+            ∙ ap (list_cmp (by_rule is_pre) (first ∷ identifiers (drop (end + 1) one))) its.1
+            ∙ ap (λ it. and_then it (lists is_pre (drop (end + 1) one) (drop (end' + 1) other))) equal
+            ∙ ap (λ n. lists is_pre (drop (end + 1) one) (drop (n + 1) other)) (sym same_end)))
+
+-- For a pre-release, the rule works on the identifiers that the texts stand for.
+pub by_identifiers : (xs ys : List (List ℕ))
+    → list_cmp (by_rule true) xs ys ≡ list_cmp identifier_cmp (map identifier xs) (map identifier ys)
+by_identifiers [] [] = refl
+by_identifiers [] (_ ∷ _) = refl
+by_identifiers (_ ∷ _) [] = refl
+by_identifiers (x ∷ xs) (y ∷ ys) = ap (and_then (identifier_cmp (identifier x) (identifier y))) (by_identifiers xs ys)
+
+pub pre_by_case : (x y : List ℕ)
+    → pre_release_cmp x y
+      ≡ cond (eqb (length x) 0) (cond (eqb (length y) 0) Equal Greater)
+        (cond (eqb (length y) 0) Less (lists true x y))
+pre_by_case [] [] = refl
+pre_by_case [] (_ ∷ _) = grind only lengths
+pre_by_case (_ ∷ _) [] = grind only lengths
+pre_by_case (c ∷ x) (d ∷ y) =
+    let same = by_identifiers (identifiers (c ∷ x)) (identifiers (d ∷ y)) in grind only (lengths, same)
+
+-- ---- Whether an identifier is a number
+
+pub number_of_all : (is_pre : Bool) (text : List ℕ) → all is_digit text ≡ false → is_number is_pre text ≡ false
+number_of_all true text h = grind only h
+number_of_all false text h = h
+
+pub number_one : (text : List ℕ) → all is_digit text ≡ true → length text ≡ 1 → is_number true text ≡ true
+number_one [] _ e = absurd (grind only (e, lengths))
+number_one (_ ∷ []) h _ = grind only h
+number_one (_ ∷ _ ∷ _) _ e = absurd (grind only (e, lengths))
+
+pub number_none : (text : List ℕ) → length text ≡ 0 → is_number true text ≡ false
+number_none [] _ = refl
+number_none (_ ∷ _) e = absurd (grind only (e, lengths))
+
+pub number_long : (text : List ℕ) {c : ℕ}
+    → all is_digit text ≡ true
+    → 1 < length text
+    → get_elem? text 0 ≡ some c
+    → is_number true text ≡ not (eqb c 48)
+number_long [] _ e _ = absurd (grind only (e, lengths))
+number_long (_ ∷ []) _ e _ = absurd (grind only (e, lengths))
+number_long (c ∷ d ∷ rest) h _ found = grind only (h, found)

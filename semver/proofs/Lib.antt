@@ -1,0 +1,1242 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Boundaries
+pub mod Comparing
+pub mod Identifiers
+pub mod Parsing
+pub mod Places
+pub mod Reads
+pub mod Steps
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
+from Rattle.core.specs.Numbers.Decimal use of_natural, value_after
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstRef
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes, encode
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp, ordering_cmp
+from Rattle.semver.crate.needs use
+    error-impl-Display-for-Error-fmt-returns-goal, order-digits-returns-goal, order-digits-returns-then-len-len-goal,
+    order-digits-returns-then-not-eq-goal, order-identifier-digits-requires-goal, order-identifier-returns-goal,
+    order-identifier-returns-then-is_number-is_number-goal, order-identifiers-index-2-requires-goal,
+    order-identifiers-index-requires-goal, order-identifiers-overflow_add-start-goal,
+    order-identifiers-parts-preserved-goal, order-identifiers-parts-smaller-goal,
+    order-identifiers-returns-then-end-len-goal, order-identifiers-returns-then-not-eq-goal,
+    order-identifiers-returns-then-other_end-len-goal, order-impl-Ord-for-Prerelease-cmp-returns-goal,
+    order-is_number-loop-i-preserved-goal, order-is_number-returns-goal, order-is_number-returns-then-text-gt57-goal,
+    order-next_dot-loop-end-preserved-goal, order-next_dot-returns-goal, order-texts-loop-i-preserved-goal,
+    order-texts-returns-goal, order-texts-returns-then-one-other-goal, order-without_zeros-loop-i-preserved-goal,
+    order-without_zeros-returns-goal, parse-after-split_at-allowed-goal, parse-are_digits-loop-i-preserved-goal,
+    parse-are_digits-returns-then-bytes-gt57-goal, parse-identifiers-are_digits-requires-goal,
+    parse-identifiers-parts-preserved-goal, parse-identifiers-returns-then-are_digits-goal,
+    parse-identifiers-returns-then-has_dot-goal, parse-identifiers-returns-then-not-has_dot-goal,
+    parse-identifiers-split_at-allowed-goal, parse-number-loop-len-preserved-goal, parse-number-returns-goal,
+    parse-number-returns-then-digit-gt5-goal, parse-number-returns-then-len-eq0-goal,
+    parse-number-returns-then-len-gt0-goal, parse-number-split_at-allowed-goal, parse-run-loop-end-preserved-goal,
+    parse-run-returns-goal, parse-version-returns-goal, parse-version-returns-in-Some-goal,
+    parse-version-returns-in_err-build-goal, parse-version-returns-in_err-major-goal,
+    parse-version-returns-in_err-minor-goal, parse-version-returns-in_err-patch-goal,
+    parse-version-returns-in_err-pre-goal, parse-version-returns-in_err-rest-2-goal,
+    parse-version-returns-in_err-rest-goal, parse-version-returns-then-is_empty-2-goal, parse-whole-returns-goal,
+    parse-whole-returns-in_err-part-goal, parse-whole-returns-then-not-is_empty-goal,
+    requirement-comparator-returns-goal, requirement-comparator-returns-in_err-build-goal,
+    requirement-comparator-returns-in_err-major-goal, requirement-comparator-returns-in_err-minor-goal,
+    requirement-comparator-returns-in_err-patch-goal, requirement-comparator-returns-in_err-pre-goal,
+    requirement-part-returns-goal, requirement-part-returns-in_err-number-goal,
+    requirement-requirement-pieces-init-goal, requirement-requirement-pieces-preserved-goal,
+    show-impl-Display-for-VersionReq-fmt-loop-comparator-preserved-goal,
+    show-impl-Display-for-VersionReq-fmt-returns-goal, show-push_comparator-returns-else-minor-goal,
+    show-push_comparator-returns-else-patch-goal, show-push_comparator-returns-goal, show-push_number-returns-goal,
+    show-text-returns-goal
+from Rattle.semver.crate.proofs.Boundaries use after_one, after_parts
+from Rattle.semver.crate.proofs.Comparing use
+    both_end, both_go_on, both_numbers, differ, digits_differ, digits_same, next_identifier, no_numbers,
+    not_equal_first, number_first, number_long, number_none, number_of_all, number_one, number_second, one_ends,
+    other_ends, pre_by_case
+from Rattle.semver.crate.proofs.Parsing use
+    After, after_nothing, fails_at, from_major, from_minor, from_patch, given_tail, goes_to, made_same, marked_reads,
+    next_piece, not_last, number_reads, part_number, read_err, read_ok, several, to_patch, to_tail
+from Rattle.semver.crate.proofs.Places use
+    all_at_end, all_fails, all_goes_on, behind_at_end, behind_goes_on, behind_here, differ_here, run_at_end,
+    run_goes_on, run_stops, same_goes_on, shorter_first, take_here
+from Rattle.semver.crate.proofs.Reads use
+    after_build, after_first_dot, after_patch, after_pre, after_second_dot, at, longer, major_there, no_build,
+    no_digit, no_first_dot, no_minor, no_patch, no_pre, no_second_dot, number_found, one_part, too_large,
+    version_found, whole_part, zero_first, zero_is_whole
+from Rattle.semver.crate.proofs.Steps use
+    NoZero, at_place, end_within, ends_here, goes_on, none_taken, nothing_here, parts_to_end, some_taken, starts_at,
+    starts_end, zero_here
+from Rattle.semver.specs.Lemmas.Reading use minor_on
+from Rattle.semver.specs.Lemmas.Runs use all-implies
+from Rattle.semver.specs.Parts use Finds, IsAfter, IsNumber, IsPart
+from Rattle.semver.specs.Requirements use
+    after_numbers, comma, comparators, is_space, is_wild, is_wildcard, made, marked_at, operator_or, part_at, then
+from Rattle.semver.types use requirement-Part as Part
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.semver.specs.Grammar use
+    all, dot, has_leading_zero, hyphen, is_digit, is_empty, is_identifier_character, plus
+from Rattle.semver.specs.Rules use by_rule, is_number
+from Rattle.semver.specs.Scanning use behind, is_part, is_zero, no_dot, starts
+from Rattle.semver.specs.Text use marked, more_text
+from Rattle.std.specs.Lemmas.Fmt use weakened, writes_some
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-append, lengths, take, take-append-drop
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use Lift, inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- ---- The order
+
+is_equal : {r : Ordering} {b : Bool} → b ≡ is_eq (ordering_cmp r Equal) → b ≡ true → r ≡ Equal
+is_equal {r} is e = go r (sym is ∙ e)
+  where
+    go : (r : Ordering) → is_eq (ordering_cmp r Equal) ≡ true → r ≡ Equal
+    go Less e = absurd (grind only e)
+    go Equal _ = refl
+    go Greater e = absurd (grind only e)
+
+is_not : {r : Ordering} {b : Bool} → b ≡ is_eq (ordering_cmp r Equal) → b ≡ false → r ≢ Equal
+is_not {r} is e tie = absurd (grind only (sym is ∙ e, ap (λ it. is_eq (ordering_cmp it Equal)) tie))
+
+found_ok : {V E : Type 0} {Fits : V → Type 0} {result : Result V E} {value : V}
+    → Finds Fits result
+    → result ≡ Ok value
+    → Fits value
+found_ok {Fits = Fits} h is = subst (Finds Fits) is h
+
+found_err : {V E : Type 0} {Fits : V → Type 0} {result : Result V E} {error : E}
+    → Finds Fits result
+    → result ≡ Err error
+    → (value : V) → Fits value → ⊥
+found_err {Fits = Fits} h is = subst (Finds Fits) is h
+
+abbrev AfterGives : (mark : ℕ) (text : List ℕ) → Option (RefValue (List ℕ)) → Type 0
+AfterGives mark text result = elim result [ some rest ↦ IsAfter mark text rest | none ↦ starts (eqb mark) text ≡ false ]
+
+is_after : {mark : ℕ} {text : List ℕ} {result : Option (RefValue (List ℕ))} {rest : RefValue (List ℕ)}
+    → AfterGives mark text result
+    → result ≡ some rest
+    → IsAfter mark text rest
+is_after {mark} {text} h is = subst (AfterGives mark text) is h
+
+abbrev WildcardGives : (text : List ℕ) → Option (ℕ × RefValue (List ℕ)) → Type 0
+WildcardGives text result =
+    elim result [
+      | some (_, rest) ↦ (starts is_wildcard text ≡ true) × (rest.now ≡ drop 1 text)
+      | none ↦ starts is_wildcard text ≡ false
+    ]
+
+no_wildcard : (text : List ℕ) {result : Option (ℕ × RefValue (List ℕ))}
+    → WildcardGives text result
+    → result ≡ none
+    → starts is_wildcard text ≡ false
+no_wildcard text h is = subst (WildcardGives text) is h
+
+empty_text : (text : List ℕ) → eqb (length text) 0 ≡ true → text ≡ []
+empty_text [] _ = refl
+empty_text (_ ∷ _) h = absurd (grind only (h, lengths))
+
+some_there : {text rest : List ℕ} {found : Option ℕ} (c : ℕ)
+    → Takes IsFirst text found rest
+    → found ≡ some c
+    → text ≡ []
+    → ⊥
+some_there {text} {rest} c it is nothing =
+    let first : IsFirst text c rest = subst (λ f. Takes IsFirst text f rest) is it in
+    absurd (omega only (ap length (sym first.1 ∙ nothing), length-append (encode c) rest, encode_length c))
+
+none_there : {text rest : List ℕ} {found : Option ℕ} → Takes IsFirst text found rest → found ≡ none → text ≡ []
+none_there {text} {rest} it is = (subst (λ f. Takes IsFirst text f rest) is it).2
+
+then_number : {before done bytes digits filled after : List ℕ}
+    → before ≡ done
+    → bytes ≡ digits
+    → filled ≡ (before ++ bytes) ++ after
+    → filled ≡ (done ++ digits) ++ after
+then_number so_far is filled = cc only (so_far, is, filled)
+
+marked_after : (mark : ℕ) {old middle new text given : List ℕ}
+    → middle ≡ old ++ encode mark
+    → new ≡ middle ++ given
+    → given ≡ text
+    → is_empty text ≡ false
+    → (small : encode mark ≡ [ mark ])
+    → new ≡ old ++ marked mark text
+marked_after mark {text = []} _ _ _ h _ = absurd (grind only h)
+marked_after mark {old} {text = c ∷ rest} first then is _ small =
+    then ∙ ap₂ (λ it that. it ++ that) (first ∙ ap (λ it. old ++ it) small) is ∙ append_assoc old [ mark ] (c ∷ rest)
+
+not_marked : (mark : ℕ) {old : List ℕ} (text : List ℕ) → is_empty text ≡ true → old ≡ old ++ marked mark text
+not_marked _ {old} [] _ = sym (append-nil old)
+not_marked _ (_ ∷ _) h = absurd (grind only h)
+
+of_parts : (is_pre : Bool) {r : Ordering} {x y x' y' : List ℕ}
+    → r ≡ by_rule is_pre x y
+    → x ≡ x'
+    → y ≡ y'
+    → r ≡ by_rule is_pre x' y'
+of_parts is_pre order e e' = cc only (order, e, e')
+
+-- What an iterator over a list had left, when it gave this.
+next_there {𝓁} : {A : Type 0} {old new : List A} {result : Option (RefValue A)} {it : RefValue A}
+    → Lifted {𝓁} YieldsFirstRef old result new
+    → result ≡ some it
+    → old ≡ it.now ∷ new
+next_there {old = old} {new} h is = Lift.lower (subst (λ it. Lifted {𝓁} YieldsFirstRef old it new) is h)
+
+nothing_next {𝓁} : {A : Type 0} {old new : List A} {result : Option (RefValue A)}
+    → Lifted {𝓁} YieldsFirstRef old result new
+    → result ≡ none
+    → old ≡ []
+nothing_next {old = old} {new} h is = (Lift.lower (subst (λ it. Lifted {𝓁} YieldsFirstRef old it new) is h)).0
+
+pub order-impl-Ord-for-Prerelease-cmp-returns {𝓁} : order-impl-Ord-for-Prerelease-cmp-returns-goal {𝓁}
+order-impl-Ord-for-Prerelease-cmp-returns known =
+    grind (pre_by_case known.fields_of-self.text known.fields_of-other.text)
+
+pub order-next_dot-loop-end-preserved {𝓁} : order-next_dot-loop-end-preserved-goal {𝓁}
+order-next_dot-loop-end-preserved known =
+    let (fits, ends) = known.loop-end.invariant in
+    (omega only (known.if-end-len.is, known.len.ensures.value, known.end.is),
+      run_goes_on no_dot known.args.bytes.now known.loop-end.end known.element-bytes.is known.end.result known.end.is
+        (grind only (known.if-bytes-ne46.is)) ∙ ends)
+
+pub order-next_dot-returns {𝓁} : order-next_dot-returns-goal {𝓁}
+order-next_dot-returns known =
+    let (fits, ends) = known.loop-end.invariant in
+    elim known.not-then-end-len.branch [
+      | inl way ↦
+        sym (run_at_end no_dot known.args.bytes.now known.loop-end.end
+          (omega only (way.if-end-len.is, known.len.ensures.value))) ∙ ends
+      | inr way ↦
+        sym (run_stops no_dot known.args.bytes.now known.loop-end.end way.element-bytes.is
+          (grind only (way.if-bytes-ne46.is))) ∙ ends
+    ]
+
+mod _ {𝓁} where
+  pub order-without_zeros-loop-i-preserved : order-without_zeros-loop-i-preserved-goal {𝓁}
+  order-without_zeros-loop-i-preserved known =
+      (omega only (known.if-i-len.is, known.len.ensures.value, known.i.is),
+        behind_goes_on is_zero known.args.text.now known.loop-i.i known.element-text.is known.i.result known.i.is
+          (grind only (known.if-text-eq48.is)) ∙ known.loop-i.invariant.1)
+
+  pub order-without_zeros-returns : order-without_zeros-returns-goal {𝓁}
+  order-without_zeros-returns known =
+      known.index.ensures.value ∙ elim known.not-then-i-len.branch [
+        | inl way ↦
+          sym (behind_at_end is_zero known.args.text.now known.loop-i.i
+            (omega only (way.if-i-len.is, known.len.ensures.value))) ∙ known.loop-i.invariant.1
+        | inr way ↦
+          sym (behind_here is_zero known.args.text.now known.loop-i.i way.element-text.is
+            (grind only (way.if-text-eq48.is))) ∙ known.loop-i.invariant.1
+      ]
+
+  pub order-is_number-returns-then-text-gt57 : order-is_number-returns-then-text-gt57-goal {𝓁}
+  order-is_number-returns-then-text-gt57 known =
+      let other : is_digit known.element-text.value ≡ false = grind only (known.after-if-text-lt48-2.branch) in
+      let fails = all_fails is_digit known.args.text.now known.loop-i.i known.element-text.is other in
+      sym (number_of_all known.args.is_pre known.args.text.now (sym known.loop-i.invariant.1 ∙ fails))
+
+  pub order-is_number-loop-i-preserved : order-is_number-loop-i-preserved-goal {𝓁}
+  order-is_number-loop-i-preserved known =
+      (omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+        all_goes_on is_digit known.args.text.now known.loop-i.i known.element-text.is known.i.result known.i.is
+          (grind only (known.if-text-lt48.is, known.if-text-gt57.is)) ∙ known.loop-i.invariant.1)
+
+  pub order-is_number-returns : order-is_number-returns-goal {𝓁}
+  order-is_number-returns known =
+      let text = known.args.text.now in
+      let (fits, rest) = known.loop-i.invariant in
+      let end : length text ≤ known.loop-i.i = omega only (known.loop-i-test.is, known.len.ensures.value) in
+      let digits : all is_digit text ≡ true = sym rest ∙ all_at_end is_digit text known.loop-i.i end in
+      let here : length text ≡ known.loop-i.i = omega only (end, fits) in
+      elim known.after-if-not-is_pre.branch [
+        | inl way ↦ way.value-is ∙ elim way.after-if-not-is_pre-2.branch [
+          | inl way ↦ elim way.after-if-not-is_pre-3.branch [
+            | inl way ↦ sym (ap (λ it. is_number it text) way.if-not-is_pre.is ∙ digits)
+            | inr way ↦
+              sym (ap (λ it. is_number it text) way.if-not-is_pre.is ∙ number_one text digits (here ∙ way.if-i-eq1.is))
+          ]
+          | inr way ↦
+            sym (ap (λ it. is_number it text) way.if-not-is_pre.is
+              ∙ number_long text digits (omega only (way.if-i-gt1.is, here)) way.element-text.is
+              ∙ grind only (way.if-text-ne48.is))
+        ]
+        | inr way ↦ way.value-is ∙ elim way.not-then-i-gt1.branch [
+          | inl last ↦
+            sym (ap (λ it. is_number it text) way.if-not-is_pre.is
+              ∙ number_none text (omega only (last.if-i-gt1.is, way.if-i-eq1.is, here)))
+          | inr last ↦
+            sym (ap (λ it. is_number it text) way.if-not-is_pre.is
+              ∙ number_long text digits (omega only (last.if-i-gt1.is, here)) last.element-text.is
+              ∙ grind only (last.if-text-ne48.is))
+        ]
+      ]
+
+  pub order-texts-returns-then-one-other : order-texts-returns-then-one-other-goal {𝓁}
+  order-texts-returns-then-one-other known =
+      let here = differ_here known.args.one.now known.args.other.now known.loop-i.i known.element-one.is
+        known.element-other.is known.if-one-other.is in
+      elim known.if-one-other-then-one-other.branch [
+        | inl way ↦ grind only (way, here, known.loop-i.invariant.2)
+        | inr way ↦ grind only (way, here, known.loop-i.invariant.2)
+      ]
+
+  pub order-texts-loop-i-preserved : order-texts-loop-i-preserved-goal {𝓁}
+  order-texts-loop-i-preserved known =
+      (omega only (known.if-i-len.is, known.len.ensures.value, known.i.is),
+        omega only (known.if-i-len-then-i-len.is, known.len-then-i-len.ensures.value, known.i.is),
+        same_goes_on known.args.one.now known.args.other.now known.loop-i.i known.element-one.is known.element-other.is
+          known.i.result known.i.is known.if-one-other.is ∙ known.loop-i.invariant.2)
+
+  pub order-texts-returns : order-texts-returns-goal {𝓁}
+  order-texts-returns known =
+      let (fits, fits', same) = known.loop-i.invariant in
+      let ended : (length known.args.one.now ≤ known.loop-i.i) ⊎ (length known.args.other.now ≤ known.loop-i.i) =
+        elim known.not-then-i-len.branch [
+          | inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+          | inr way ↦ inr (omega only (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value))
+        ] in
+      let here = shorter_first known.args.one.now known.args.other.now known.loop-i.i fits fits' ended in
+      grind only (known.numbers.ensures.value, known.len-2.ensures.value, known.len-3.ensures.value, here, same)
+
+  pub order-digits-returns-then-len-len : order-digits-returns-then-len-len-goal {𝓁}
+  order-digits-returns-then-len-len known =
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let apart : length (behind is_zero one) ≢ length (behind is_zero other) =
+        grind only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value,
+          known.without_zeros-short.ensures.value, known.without_zeros-other_short.ensures.value) in
+      let here = digits_differ one other known.requires.0 known.requires.1 apart in
+      grind only (here, known.numbers.ensures.value, known.len-then-len-len.ensures.value,
+        known.len-then-len-len-2.ensures.value, known.without_zeros-short.ensures.value,
+        known.without_zeros-other_short.ensures.value)
+
+  pub order-digits-returns-then-not-eq : order-digits-returns-then-not-eq-goal {𝓁}
+  order-digits-returns-then-not-eq known =
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let same : length (behind is_zero one) ≡ length (behind is_zero other) =
+        grind only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value,
+          known.without_zeros-short.ensures.value, known.without_zeros-other_short.ensures.value) in
+      let here = digits_same one other known.requires.0 known.requires.1 same in
+      let apart : known.texts-order.result ≢ Equal = is_not known.eq.ensures.value known.if-not-eq.is in
+      let first = not_equal_first known.texts-order.result (nat_cmp (length one) (length other)) apart in
+      grind only (here, first, known.texts-order.ensures.value, known.without_zeros-short.ensures.value,
+        known.without_zeros-other_short.ensures.value)
+
+  pub order-digits-returns : order-digits-returns-goal {𝓁}
+  order-digits-returns known =
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let same : length (behind is_zero one) ≡ length (behind is_zero other) =
+        grind only (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value,
+          known.without_zeros-short.ensures.value, known.without_zeros-other_short.ensures.value) in
+      let here = digits_same one other known.requires.0 known.requires.1 same in
+      let tie : known.texts-order.result ≡ Equal = is_equal known.eq.ensures.value known.if-not-eq.is in
+      grind only (here, tie, known.texts-order.ensures.value, known.without_zeros-short.ensures.value,
+        known.without_zeros-other_short.ensures.value, known.numbers-2.ensures.value, known.len-3.ensures.value,
+        known.len-4.ensures.value)
+
+  pub order-identifier-returns-then-is_number-is_number : order-identifier-returns-then-is_number-is_number-goal {𝓁}
+  order-identifier-returns-then-is_number-is_number known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      elim known.if-is_number.branch [
+        | inl way ↦
+          let it : is_number is_pre one ≡ true = sym known.is_number-is_number.ensures.value ∙ way.if-is_number.is in
+          let that : is_number is_pre other ≡ false =
+            grind only (known.is_number-is_number.ensures.value, known.is_number.ensures.value,
+              known.if-is_number-is_number.is, it) in
+          way.value-is ∙ sym (number_first is_pre one other it that)
+        | inr way ↦
+          let it : is_number is_pre one ≡ false = sym known.is_number-is_number.ensures.value ∙ way.if-is_number.is in
+          let that : is_number is_pre other ≡ true =
+            grind only (known.is_number-is_number.ensures.value, known.is_number.ensures.value,
+              known.if-is_number-is_number.is, it) in
+          way.value-is ∙ sym (number_second is_pre one other it that)
+      ]
+
+  pub order-identifier-digits-requires : order-identifier-digits-requires-goal {𝓁}
+  order-identifier-digits-requires known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let it : is_number is_pre one ≡ true = sym known.is_number-is_number.ensures.value ∙ known.if-is_number-2.is in
+      let that : is_number is_pre other ≡ true =
+        grind only (known.is_number-is_number.ensures.value, known.is_number.ensures.value,
+          known.if-is_number-is_number.is, it) in
+      let all = both_numbers is_pre one other it that in
+      (all.0, all.1)
+
+  pub order-identifier-returns : order-identifier-returns-goal {𝓁}
+  order-identifier-returns known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      elim known.if-is_number-2.branch [
+        | inl way ↦
+          let it : is_number is_pre one ≡ true = sym known.is_number-is_number.ensures.value ∙ way.if-is_number-2.is in
+          let that : is_number is_pre other ≡ true =
+            grind only (known.is_number-is_number.ensures.value, known.is_number.ensures.value,
+              known.if-is_number-is_number.is, it) in
+          way.value-is ∙ way.digits.ensures.value ∙ sym (both_numbers is_pre one other it that).2
+        | inr way ↦
+          let it : is_number is_pre one ≡ false = sym known.is_number-is_number.ensures.value ∙ way.if-is_number-2.is in
+          let that : is_number is_pre other ≡ false =
+            grind only (known.is_number-is_number.ensures.value, known.is_number.ensures.value,
+              known.if-is_number-is_number.is, it) in
+          way.value-is ∙ way.texts.ensures.value ∙ sym (no_numbers is_pre one other it that)
+      ]
+
+  -- ---- Lists of identifiers
+
+  pub order-identifiers-index-requires : order-identifiers-index-requires-goal {𝓁}
+  order-identifiers-index-requires known =
+      let here = next_identifier known.args.one.now known.parts.start known.next_dot-end.result known.parts.invariant.0
+        known.next_dot-end.ensures.value in
+      (here.0, here.1)
+
+  pub order-identifiers-index-2-requires : order-identifiers-index-2-requires-goal {𝓁}
+  order-identifiers-index-2-requires known =
+      let here = next_identifier known.args.other.now known.parts.start known.next_dot-other_end.result
+        known.parts.invariant.1 known.next_dot-other_end.ensures.value in
+      (here.0, here.1)
+
+
+  pub order-identifiers-returns-then-not-eq : order-identifiers-returns-then-not-eq-goal {𝓁}
+  order-identifiers-returns-then-not-eq known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let start = known.parts.start in
+      let end = known.next_dot-end.result in
+      let end' = known.next_dot-other_end.result in
+      let (fits, fits', so_far) = known.parts.invariant in
+      let order = of_parts is_pre known.identifier-order.ensures.value known.index.ensures.value
+        known.index-2.ensures.value in
+      let apart = is_not known.eq.ensures.value known.if-not-eq.is in
+      order
+        ∙ sym (differ is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value λ it. apart (order ∙ it))
+        ∙ so_far
+
+  pub order-identifiers-returns-then-end-len : order-identifiers-returns-then-end-len-goal {𝓁}
+  order-identifiers-returns-then-end-len known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let start = known.parts.start in
+      let end = known.next_dot-end.result in
+      let end' = known.next_dot-other_end.result in
+      let (fits, fits', so_far) = known.parts.invariant in
+      let order = of_parts is_pre known.identifier-order.ensures.value known.index.ensures.value
+        known.index-2.ensures.value in
+      let tie = sym order ∙ is_equal known.eq.ensures.value known.if-not-eq.is in
+      let last : end ≡ length one = known.if-end-len.is ∙ known.len.ensures.value in
+      elim known.if-other_end-len.branch [
+        | inl way ↦
+          let last' : end' ≡ length other = way.if-other_end-len.is ∙ known.len-then-end-len.ensures.value in
+          way.value-is ∙ sym (both_end is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value tie last last') ∙ so_far
+        | inr way ↦
+          let more : end' ≢ length other =
+            λ it. way.if-other_end-len.is (it ∙ sym known.len-then-end-len.ensures.value) in
+          way.value-is ∙ sym (one_ends is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value tie last more) ∙ so_far
+      ]
+
+  pub order-identifiers-returns-then-other_end-len : order-identifiers-returns-then-other_end-len-goal {𝓁}
+  order-identifiers-returns-then-other_end-len known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let start = known.parts.start in
+      let end = known.next_dot-end.result in
+      let end' = known.next_dot-other_end.result in
+      let (fits, fits', so_far) = known.parts.invariant in
+      let order = of_parts is_pre known.identifier-order.ensures.value known.index.ensures.value
+        known.index-2.ensures.value in
+      let tie = sym order ∙ is_equal known.eq.ensures.value known.if-not-eq.is in
+      let more : end ≢ length one = λ it. known.if-end-len.is (it ∙ sym known.len.ensures.value) in
+      let last : end' ≡ length other = known.if-other_end-len-2.is ∙ known.len-2.ensures.value in
+      sym (other_ends is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value tie more last) ∙ so_far
+
+  pub order-identifiers-overflow_add-start : order-identifiers-overflow_add-start-goal {𝓁}
+  order-identifiers-overflow_add-start known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let start = known.parts.start in
+      let end = known.next_dot-end.result in
+      let end' = known.next_dot-other_end.result in
+      let (fits, fits', so_far) = known.parts.invariant in
+      let order = of_parts is_pre known.identifier-order.ensures.value known.index.ensures.value
+        known.index-2.ensures.value in
+      let tie = sym order ∙ is_equal known.eq.ensures.value known.if-not-eq.is in
+      let more : end ≢ length one = λ it. known.if-end-len.is (it ∙ sym known.len.ensures.value) in
+      let more' : end' ≢ length other = λ it. known.if-other_end-len-2.is (it ∙ sym known.len-2.ensures.value) in
+      let next = both_go_on is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value tie more more' in
+      omega only (next.0, known.len.ensures.value, known.len.range)
+
+  pub order-identifiers-parts-preserved : order-identifiers-parts-preserved-goal {𝓁}
+  order-identifiers-parts-preserved known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let start = known.parts.start in
+      let end = known.next_dot-end.result in
+      let end' = known.next_dot-other_end.result in
+      let (fits, fits', so_far) = known.parts.invariant in
+      let order = of_parts is_pre known.identifier-order.ensures.value known.index.ensures.value
+        known.index-2.ensures.value in
+      let tie = sym order ∙ is_equal known.eq.ensures.value known.if-not-eq.is in
+      let more : end ≢ length one = λ it. known.if-end-len.is (it ∙ sym known.len.ensures.value) in
+      let more' : end' ≢ length other = λ it. known.if-other_end-len-2.is (it ∙ sym known.len-2.ensures.value) in
+      let next = both_go_on is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value tie more more' in
+      rw known.start.is (next.0, next.1, next.2 ∙ so_far)
+
+  pub order-identifiers-parts-smaller : order-identifiers-parts-smaller-goal {𝓁}
+  order-identifiers-parts-smaller known =
+      let is_pre = known.args.is_pre in
+      let one = known.args.one.now in
+      let other = known.args.other.now in
+      let start = known.parts.start in
+      let end = known.next_dot-end.result in
+      let end' = known.next_dot-other_end.result in
+      let (fits, fits', so_far) = known.parts.invariant in
+      let order = of_parts is_pre known.identifier-order.ensures.value known.index.ensures.value
+        known.index-2.ensures.value in
+      let tie = sym order ∙ is_equal known.eq.ensures.value known.if-not-eq.is in
+      let more : end ≢ length one = λ it. known.if-end-len.is (it ∙ sym known.len.ensures.value) in
+      let more' : end' ≢ length other = λ it. known.if-other_end-len-2.is (it ∙ sym known.len-2.ensures.value) in
+      let next = both_go_on is_pre one other start end end' fits fits' known.next_dot-end.ensures.value
+          known.next_dot-other_end.ensures.value tie more more' in
+      let ahead = (next_identifier one start end fits known.next_dot-end.ensures.value).0 in
+      omega only (next.0, ahead, known.start.is)
+
+  -- ---- Reading
+
+  pub parse-run-loop-end-preserved : parse-run-loop-end-preserved-goal {𝓁}
+  parse-run-loop-end-preserved known =
+      let (fits, ends) = known.loop-end.invariant in
+      (omega only (known.if-end-len.is, known.len.ensures.value, known.end.is),
+        run_goes_on is_identifier_character known.args.bytes.now known.loop-end.end known.element-bytes.is
+          known.end.result known.end.is
+          (sym known.is_identifier_character.ensures.value ∙ known.if-is_identifier_character.is) ∙ ends)
+
+  pub parse-run-returns : parse-run-returns-goal {𝓁}
+  parse-run-returns known =
+      let (fits, ends) = known.loop-end.invariant in
+      elim known.not-then-end-len.branch [
+        | inl way ↦
+          sym (run_at_end is_identifier_character known.args.bytes.now known.loop-end.end
+            (omega only (way.if-end-len.is, known.len.ensures.value))) ∙ ends
+        | inr way ↦
+          sym (run_stops is_identifier_character known.args.bytes.now known.loop-end.end way.element-bytes.is
+            (sym way.is_identifier_character.ensures.value ∙ way.if-is_identifier_character.is)) ∙ ends
+      ]
+
+  pub parse-are_digits-returns-then-bytes-gt57 : parse-are_digits-returns-then-bytes-gt57-goal {𝓁}
+  parse-are_digits-returns-then-bytes-gt57 known =
+      let part = take known.args.end known.args.bytes.now in
+      let other : is_digit known.element-bytes.value ≡ false = grind only (known.after-if-bytes-lt48-2.branch) in
+      let found =
+        at_take known.args.bytes.now known.args.end known.loop-i.i known.loop-i-test.is ∙ known.element-bytes.is in
+      sym (all_fails is_digit part known.loop-i.i found other) ∙ known.loop-i.invariant.1
+
+  pub parse-are_digits-loop-i-preserved : parse-are_digits-loop-i-preserved-goal {𝓁}
+  parse-are_digits-loop-i-preserved known =
+      let part = take known.args.end known.args.bytes.now in
+      let found =
+        at_take known.args.bytes.now known.args.end known.loop-i.i known.loop-i-test.is ∙ known.element-bytes.is in
+      (omega only (known.loop-i-test.is, known.i.is),
+        all_goes_on is_digit part known.loop-i.i found known.i.result known.i.is
+          (grind only (known.if-bytes-lt48.is, known.if-bytes-gt57.is)) ∙ known.loop-i.invariant.1)
+
+  pub parse-whole-returns-in_err-part : parse-whole-returns-in_err-part-goal {𝓁}
+  parse-whole-returns-in_err-part known value h =
+      let it = whole_part known.args.is_pre known.args.text.now value h in
+      found_err known.identifiers-part.ensures.value known.in_err-part.is it.0 it.1
+
+  pub parse-whole-returns-then-not-is_empty : parse-whole-returns-then-not-is_empty-goal {𝓁}
+  parse-whole-returns-then-not-is_empty known value h =
+      let it = found_ok known.identifiers-part.ensures.value known.in_ok-part.is in
+      let that = whole_part known.args.is_pre known.args.text.now value h in
+      let same =
+        (one_part known.args.is_pre known.args.text.now known.in_ok-part.field-0 that.0 it that.1).1 ∙ that.2 in
+      absurd (grind only (ap length same, lengths, known.is_empty.ensures.value, known.if-not-is_empty.is))
+
+  pub parse-whole-returns : parse-whole-returns-goal {𝓁}
+  parse-whole-returns known =
+      let it = found_ok known.identifiers-part.ensures.value known.in_ok-part.is in
+      let rest =
+        empty_text known.in_ok-part.field-0.1.now (sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is) in
+      (sym (it.0 ∙ ap (λ more. known.in_ok-part.field-0.0.now ++ more) rest ∙ append-nil _), it.2)
+
+  -- ---- Reading a number
+
+  pub parse-number-returns-then-len-gt0 : parse-number-returns-then-len-gt0-goal {𝓁}
+  parse-number-returns-then-len-gt0 known it h =
+      let text = known.as_bytes-bytes.result.now in
+      let len = known.loop-len.len in
+      let (fits, digits, short, value) = known.loop-len.invariant in
+      let is : is_digit known.element-bytes.value ≡ true =
+        grind only (known.if-bytes-ge48.is, known.if-bytes-le57.is) in
+      let zero = zero_is_whole (take len text) digits (some_taken text len known.if-len-gt0.is fits) short
+        (sym value ∙ known.if-value-eq0.is) in
+      zero_first text (take len text) known.element-bytes.value (drop (suc len) text) it
+        (at_place text len known.element-bytes.is) zero is
+        (subst (λ text. IsNumber text it) (sym known.as_bytes-bytes.ensures.same) h)
+
+  pub parse-number-returns-then-digit-gt5 : parse-number-returns-then-digit-gt5-goal {𝓁}
+  parse-number-returns-then-digit-gt5 known it h =
+      let text = known.as_bytes-bytes.result.now in
+      let len = known.loop-len.len in
+      let (fits, digits, short, value) = known.loop-len.invariant in
+      let c = known.element-bytes.value in
+      let is : is_digit c ≡ true = grind only (known.if-bytes-ge48.is, known.if-bytes-le57.is) in
+      let large : 2 ^ 64 ≤ known.loop-len.value * 10 + (c - 48) =
+        elim known.after-if-value-gt1844674407370955161.branch [
+          | inl way ↦ omega only (way.if-value-gt1844674407370955161.is)
+          | inr way ↦ omega only (known.if-value-ge1844674407370955161.is, way.if-digit-gt5.is, known.digit.is)
+        ] in
+      too_large text (take len text) c (drop (suc len) text) it (at_place text len known.element-bytes.is) digits is
+        (subst (λ n. 2 ^ 64 ≤ n * 10 + (c - 48)) value large)
+        (subst (λ text. IsNumber text it) (sym known.as_bytes-bytes.ensures.same) h)
+
+  pub parse-number-loop-len-preserved : parse-number-loop-len-preserved-goal {𝓁}
+  parse-number-loop-len-preserved known =
+      let text = known.as_bytes-bytes.result.now in
+      let len = known.loop-len.len in
+      let (fits, digits, short, value) = known.loop-len.invariant in
+      let c = known.element-bytes.value in
+      let is : is_digit c ≡ true = grind only (known.if-bytes-ge48.is, known.if-bytes-le57.is) in
+      let no_value : is_empty (take len text) ≡ false → value_after 0 (take len text) ≢ 0 =
+        λ more zero. elim known.not-then-value-eq0.branch [
+          | inl way ↦ way.if-value-eq0.is (value ∙ zero)
+          | inr way ↦ absurd (grind only (more, ap is_empty (none_taken text len way.if-len-gt0.is)))
+        ] in
+      let (digits', short', value') = longer (take len text) c digits is short no_value in
+      let run = take_here text len known.len-2.result known.element-bytes.is known.len-2.is in
+      (omega only (known.if-len-len.is, known.len.ensures.value, known.len-2.is),
+        ap (all is_digit) run ∙ digits',
+        ap has_leading_zero run ∙ short',
+        known.value.is
+          ∙ omega only (known.digit.is, value)
+          ∙ sym value'
+          ∙ ap (value_after 0) (sym run))
+
+  pub parse-number-returns-then-len-eq0 : parse-number-returns-then-len-eq0-goal {𝓁}
+  parse-number-returns-then-len-eq0 known it h =
+      let text = known.as_bytes-bytes.result.now in
+      let stops : starts is_digit (drop known.loop-len.len text) ≡ false =
+        elim known.not-then-len-len.branch [
+          | inl way ↦ starts_end is_digit text known.loop-len.len
+            (omega only (way.if-len-len.is, known.len.ensures.value))
+          | inr (inl way) ↦
+            starts_at is_digit text known.loop-len.len way.element-bytes.is ∙ grind only (way.if-bytes-ge48.is)
+          | inr (inr way) ↦
+            starts_at is_digit text known.loop-len.len way.element-bytes.is ∙ grind only (way.if-bytes-le57.is)
+        ] in
+      no_digit text it (subst (λ n. starts is_digit (drop n text) ≡ false) known.if-len-eq0.is stops)
+        (subst (λ text. IsNumber text it) (sym known.as_bytes-bytes.ensures.same) h)
+
+  pub parse-number-split_at-allowed : parse-number-split_at-allowed-goal {𝓁}
+  parse-number-split_at-allowed known not_there =
+      let (fits, digits, _, _) = known.loop-len.invariant in
+      let there = after_parts known.as_bytes-bytes.result.now known.loop-len.len
+        (subst IsUtf8 (sym known.as_bytes-bytes.ensures.same) known.as_bytes-bytes.ensures.is_utf8) fits
+        (all-implies is_digit is_part
+          (take known.loop-len.len known.as_bytes-bytes.result.now) (λ c h. grind only h) digits) in
+      absurd (not_there (subst (λ text. IsBoundary text known.loop-len.len) known.as_bytes-bytes.ensures.same there))
+
+  pub parse-number-returns : parse-number-returns-goal {𝓁}
+  parse-number-returns known =
+      let text = known.as_bytes-bytes.result.now in
+      let len = known.loop-len.len in
+      let (fits, digits, short, value) = known.loop-len.invariant in
+      let rest : known.split_at.result.1.now ≡ drop len text =
+        known.split_at.ensures.rest ∙ ap (drop len) (sym known.as_bytes-bytes.ensures.same) in
+      let longer_than_0 = some_taken text len (grind only (known.if-len-eq0.is)) fits in
+      let stops : starts is_digit (drop len text) ≡ false =
+        elim known.not-then-len-len.branch [
+          | inl way ↦ starts_end is_digit text len (omega only (way.if-len-len.is, known.len.ensures.value))
+          | inr (inl way) ↦ starts_at is_digit text len way.element-bytes.is ∙ grind only (way.if-bytes-ge48.is)
+          | inr (inr way) ↦ starts_at is_digit text len way.element-bytes.is ∙ grind only (way.if-bytes-le57.is)
+        ] in
+      (sym known.as_bytes-bytes.ensures.same
+          ∙ number_found text
+            (take len text) (drop len text) (sym (take-append-drop len text)) digits longer_than_0 short
+          ∙ ap (λ n. of_natural n ++ drop len text) (sym value)
+          ∙ ap (λ it. of_natural known.loop-len.value ++ it) (sym rest),
+        ap (starts is_digit) rest ∙ stops,
+        known.ranges-loop-len.value)
+
+  pub parse-after-split_at-allowed : parse-after-split_at-allowed-goal {𝓁}
+  parse-after-split_at-allowed known not_there =
+      let found = ap (λ text. get_elem? text 0) (sym known.as_bytes-bytes.ensures.same) ∙ known.element-bytes.is in
+      absurd (not_there (after_one known.args.text.now known.element-bytes.value known.as_bytes-bytes.ensures.is_utf8
+          found
+        (omega only (known.if-bytes-mark.is, known.requires))))
+
+  -- ---- Reading identifiers
+
+  pub parse-identifiers-returns-then-has_dot : parse-identifiers-returns-then-has_dot-goal {𝓁}
+  parse-identifiers-returns-then-has_dot known it h =
+      let is_pre = known.args.is_pre in
+      let text = known.as_bytes-bytes.result.now in
+      let start = known.parts.start in
+      let end = known.run-end.result in
+      let (fits, passed) = known.parts.invariant in
+      let e = known.run-end.ensures.value in
+      let same = known.as_bytes-bytes.ensures.same in
+      let dot_there : known.after-if-end-len.has_dot ≡ true → get_elem? text end ≡ some dot =
+        λ is. elim known.after-if-end-len.branch [
+          | inl way ↦ way.element-bytes.is ∙ ap some way.if-bytes-eq46.is
+          | inr way ↦ absurd (grind only (way.has_dot-is, is))
+        ] in
+      nothing_here is_pre text start end fits passed e it known.if-end-start.is
+        (elim known.after-if-start-gt0.branch [
+          | inl way ↦ inl way.if-start-gt0.is
+          | inr way ↦ inr (dot_there way.if-has_dot.is)
+        ])
+        (subst (λ text. IsPart is_pre text it) (sym same) h)
+
+  pub parse-identifiers-are_digits-requires : parse-identifiers-are_digits-requires-goal {𝓁}
+  parse-identifiers-are_digits-requires known =
+      let is_pre = known.args.is_pre in
+      let text = known.as_bytes-bytes.result.now in
+      let start = known.parts.start in
+      let end = known.run-end.result in
+      let (fits, passed) = known.parts.invariant in
+      let e = known.run-end.ensures.value in
+      let same = known.as_bytes-bytes.ensures.same in
+      end_within is_pre text start end fits passed e
+
+  pub parse-identifiers-returns-then-are_digits : parse-identifiers-returns-then-are_digits-goal {𝓁}
+  parse-identifiers-returns-then-are_digits known it h =
+      let is_pre = known.args.is_pre in
+      let text = known.as_bytes-bytes.result.now in
+      let start = known.parts.start in
+      let end = known.run-end.result in
+      let (fits, passed) = known.parts.invariant in
+      let e = known.run-end.ensures.value in
+      let same = known.as_bytes-bytes.ensures.same in
+      zero_here is_pre text start end fits passed e it known.if-is_pre.is known.if-end-gt1.is
+        (known.element-bytes.is ∙ ap some known.if-bytes-eq48.is)
+        (sym known.are_digits.ensures.value ∙ known.if-are_digits.is)
+        (subst (λ text. IsPart is_pre text it) (sym same) h)
+
+  pub parse-identifiers-split_at-allowed : parse-identifiers-split_at-allowed-goal {𝓁}
+  parse-identifiers-split_at-allowed known not_there =
+      let is_pre = known.args.is_pre in
+      let text = known.as_bytes-bytes.result.now in
+      let start = known.parts.start in
+      let end = known.run-end.result in
+      let (fits, passed) = known.parts.invariant in
+      let e = known.run-end.ensures.value in
+      let same = known.as_bytes-bytes.ensures.same in
+      let there = after_parts text end (subst IsUtf8 (sym same) known.as_bytes-bytes.ensures.is_utf8)
+        (end_within is_pre text start end fits passed e).1 (parts_to_end is_pre text start end fits passed e) in
+      absurd (not_there (subst (λ text. IsBoundary text end) same there))
+
+  pub parse-identifiers-returns-then-not-has_dot : parse-identifiers-returns-then-not-has_dot-goal {𝓁}
+  parse-identifiers-returns-then-not-has_dot known =
+      let is_pre = known.args.is_pre in
+      let text = known.as_bytes-bytes.result.now in
+      let start = known.parts.start in
+      let end = known.run-end.result in
+      let (fits, passed) = known.parts.invariant in
+      let e = known.run-end.ensures.value in
+      let same = known.as_bytes-bytes.ensures.same in
+      let no_zero : NoZero is_pre text start end fits passed e =
+        elim known.not-then-is_pre.branch [
+          | inl way ↦ inl way.if-is_pre.is
+          | inr (inl way) ↦ inr (inl way.if-end-gt1.is)
+          | inr (inr (inl way)) ↦ inr (inr (inl (way.element-bytes.value, way.element-bytes.is, way.if-bytes-eq48.is)))
+          | inr (inr (inr way)) ↦ inr (inr (inr (sym way.are_digits.ensures.value ∙ way.if-are_digits.is)))
+        ] in
+      let found : ((end ≢ start) × NoZero is_pre text start end fits passed e) ⊎ ((end ≡ start) × (start ≤ 0)) =
+        elim known.not-then-end-start.branch [
+          | inl way ↦ inl (way.if-end-start.is, no_zero)
+          | inr way ↦ inr (way.if-end-start.is, way.if-start-gt0.is)
+        ] in
+      let last : (length text ≤ end) ⊎ ((c : ℕ) × (get_elem? text end ≡ some c) × (c ≢ dot)) =
+        elim known.after-if-end-len.branch [
+          | inl way ↦ absurd (grind only (way.has_dot-is, known.if-not-has_dot.is))
+          | inr way ↦ elim way.not-then-end-len.branch [
+            | inl way ↦ inl (omega only (way.if-end-len.is, known.len.ensures.value))
+            | inr way ↦ inr (way.element-bytes.value, way.element-bytes.is, way.if-bytes-eq46.is)
+          ]
+        ] in
+      subst (λ text. IsPart is_pre text known.split_at.result) same
+        (ends_here is_pre text start end fits passed e known.split_at.result
+          (known.split_at.ensures.front ∙ ap (take end) (sym same)) (known.split_at.ensures.rest
+            ∙ ap (drop end) (sym same))
+          found last)
+
+  pub parse-identifiers-parts-preserved : parse-identifiers-parts-preserved-goal {𝓁}
+  parse-identifiers-parts-preserved known =
+      let is_pre = known.args.is_pre in
+      let text = known.as_bytes-bytes.result.now in
+      let start = known.parts.start in
+      let end = known.run-end.result in
+      let (fits, passed) = known.parts.invariant in
+      let e = known.run-end.ensures.value in
+      let same = known.as_bytes-bytes.ensures.same in
+      let dot_there : known.after-if-end-len.has_dot ≡ true → get_elem? text end ≡ some dot =
+        λ is. elim known.after-if-end-len.branch [
+          | inl way ↦ way.element-bytes.is ∙ ap some way.if-bytes-eq46.is
+          | inr way ↦ absurd (grind only (way.has_dot-is, is))
+        ] in
+      let no_zero : NoZero is_pre text start end fits passed e =
+        elim known.not-then-is_pre.branch [
+          | inl way ↦ inl way.if-is_pre.is
+          | inr (inl way) ↦ inr (inl way.if-end-gt1.is)
+          | inr (inr (inl way)) ↦ inr (inr (inl (way.element-bytes.value, way.element-bytes.is, way.if-bytes-eq48.is)))
+          | inr (inr (inr way)) ↦ inr (inr (inr (sym way.are_digits.ensures.value ∙ way.if-are_digits.is)))
+        ] in
+      let apart : end ≢ start = elim known.not-then-end-start.branch [
+        | inl way ↦ way.if-end-start.is
+        | inr way ↦ absurd (grind only (way.if-has_dot.is, known.if-not-has_dot.is))
+      ] in
+      goes_on is_pre text start end fits passed e apart no_zero
+          (dot_there known.if-not-has_dot.is) known.start.result known.start.is
+
+  -- ---- Reading a version
+
+  pub parse-version-returns-in_err-major : parse-version-returns-in_err-major-goal {𝓁}
+  parse-version-returns-in_err-major known v h =
+      let text = known.args.text.now in
+      found_err known.number-major.ensures.value known.in_err-major.is
+          (v.major, at (dot ∷ minor_on v)) (major_there text v h)
+
+  pub parse-version-returns-in_err-rest : parse-version-returns-in_err-rest-goal {𝓁}
+  parse-version-returns-in_err-rest known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      no_first_dot text v h known.in_ok-major.field-0 k1 (found_err known.dot-rest.ensures.value known.in_err-rest.is)
+
+  pub parse-version-returns-in_err-minor : parse-version-returns-in_err-minor-goal {𝓁}
+  parse-version-returns-in_err-minor known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let r1 = after_first_dot text v h known.in_ok-major.field-0 known.in_ok-rest.field-0 k1 k2 in
+      no_minor text v h known.in_ok-rest.field-0 r1 (found_err known.number-minor.ensures.value known.in_err-minor.is)
+
+  pub parse-version-returns-in_err-rest-2 : parse-version-returns-in_err-rest-2-goal {𝓁}
+  parse-version-returns-in_err-rest-2 known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let r1 = after_first_dot text v h known.in_ok-major.field-0 known.in_ok-rest.field-0 k1 k2 in
+      no_second_dot text v h known.in_ok-rest.field-0 known.in_ok-minor.field-0 r1 k3
+        (found_err known.dot-rest-2.ensures.value known.in_err-rest-2.is)
+
+  pub parse-version-returns-in_err-patch : parse-version-returns-in_err-patch-goal {𝓁}
+  parse-version-returns-in_err-patch known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let k4 = found_ok known.dot-rest-2.ensures.value known.in_ok-rest-2.is in
+      let r1 = after_first_dot text v h known.in_ok-major.field-0 known.in_ok-rest.field-0 k1 k2 in
+      let r2 = after_second_dot text v h known.in_ok-rest.field-0 known.in_ok-rest-2.field-0
+        known.in_ok-minor.field-0 r1 k3 k4 in
+      no_patch text v h known.in_ok-rest-2.field-0 r2 (found_err known.number-patch.ensures.value known.in_err-patch.is)
+
+  pub parse-version-returns-then-is_empty-2 : parse-version-returns-then-is_empty-2-goal {𝓁}
+  parse-version-returns-then-is_empty-2 known =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let k4 = found_ok known.dot-rest-2.ensures.value known.in_ok-rest-2.is in
+      let k5 = found_ok known.number-patch.ensures.value known.in_ok-patch.is in
+      let nothing = empty_text known.in_ok-patch.field-0.1.now
+        (sym known.is_empty-2.ensures.value ∙ known.if-is_empty-2.is) in
+      rw known.new-then-is_empty.ensures.value
+        (version_found text known.in_ok-major.field-0 known.in_ok-minor.field-0 known.in_ok-patch.field-0
+          known.in_ok-rest.field-0 known.in_ok-rest-2.field-0 (at [], at []) (at [], at []) k1 k2 k3 k4 k5
+          (nothing, refl, refl) (refl, refl, refl) refl)
+
+  pub parse-version-returns-in_err-pre : parse-version-returns-in_err-pre-goal {𝓁}
+  parse-version-returns-in_err-pre known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let k4 = found_ok known.dot-rest-2.ensures.value known.in_ok-rest-2.is in
+      let k5 = found_ok known.number-patch.ensures.value known.in_ok-patch.is in
+      let r1 = after_first_dot text v h known.in_ok-major.field-0 known.in_ok-rest.field-0 k1 k2 in
+      let r2 = after_second_dot text v h known.in_ok-rest.field-0 known.in_ok-rest-2.field-0
+        known.in_ok-minor.field-0 r1 k3 k4 in
+      let r3 = after_patch text v h known.in_ok-rest-2.field-0 known.in_ok-patch.field-0 r2 k5 in
+      no_pre text v h known.in_ok-patch.field-0.1 r3 (found_err known.marked-pre.ensures.value known.in_err-pre.is)
+
+  pub parse-version-returns-in_err-build : parse-version-returns-in_err-build-goal {𝓁}
+  parse-version-returns-in_err-build known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let k4 = found_ok known.dot-rest-2.ensures.value known.in_ok-rest-2.is in
+      let k5 = found_ok known.number-patch.ensures.value known.in_ok-patch.is in
+      let k6 = found_ok known.marked-pre.ensures.value known.in_ok-pre.is in
+      let r1 = after_first_dot text v h known.in_ok-major.field-0 known.in_ok-rest.field-0 k1 k2 in
+      let r2 = after_second_dot text v h known.in_ok-rest.field-0 known.in_ok-rest-2.field-0
+        known.in_ok-minor.field-0 r1 k3 k4 in
+      let r3 = after_patch text v h known.in_ok-rest-2.field-0 known.in_ok-patch.field-0 r2 k5 in
+      let r4 = after_pre text v h known.in_ok-patch.field-0.1 known.in_ok-pre.field-0 r3 k6 in
+      no_build text v h known.in_ok-pre.field-0.1 r4 (found_err known.marked-build.ensures.value known.in_err-build.is)
+
+  pub parse-version-returns-in-Some : parse-version-returns-in-Some-goal {𝓁}
+  parse-version-returns-in-Some known v h =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let k4 = found_ok known.dot-rest-2.ensures.value known.in_ok-rest-2.is in
+      let k5 = found_ok known.number-patch.ensures.value known.in_ok-patch.is in
+      let k6 = found_ok known.marked-pre.ensures.value known.in_ok-pre.is in
+      let k7 = found_ok known.marked-build.ensures.value known.in_ok-build.is in
+      let r1 = after_first_dot text v h known.in_ok-major.field-0 known.in_ok-rest.field-0 k1 k2 in
+      let r2 = after_second_dot text v h known.in_ok-rest.field-0 known.in_ok-rest-2.field-0
+        known.in_ok-minor.field-0 r1 k3 k4 in
+      let r3 = after_patch text v h known.in_ok-rest-2.field-0 known.in_ok-patch.field-0 r2 k5 in
+      let r4 = after_pre text v h known.in_ok-patch.field-0.1 known.in_ok-pre.field-0 r3 k6 in
+      let r5 = after_build text v h known.in_ok-pre.field-0.1 known.in_ok-build.field-0 r4 k7 in
+      some_there known.in-Some.field-0 known.next.ensures.value.lower known.in-Some.is (known.chars.ensures.same ∙ r5)
+
+  pub parse-version-returns : parse-version-returns-goal {𝓁}
+  parse-version-returns known =
+      let text = known.args.text.now in
+      let k1 = found_ok known.number-major.ensures.value known.in_ok-major.is in
+      let k2 = found_ok known.dot-rest.ensures.value known.in_ok-rest.is in
+      let k3 = found_ok known.number-minor.ensures.value known.in_ok-minor.is in
+      let k4 = found_ok known.dot-rest-2.ensures.value known.in_ok-rest-2.is in
+      let k5 = found_ok known.number-patch.ensures.value known.in_ok-patch.is in
+      let k6 = found_ok known.marked-pre.ensures.value known.in_ok-pre.is in
+      let k7 = found_ok known.marked-build.ensures.value known.in_ok-build.is in
+      let nothing = none_there known.next.ensures.value.lower known.in-None.is in
+      let found = version_found text known.in_ok-major.field-0 known.in_ok-minor.field-0 known.in_ok-patch.field-0
+        known.in_ok-rest.field-0 known.in_ok-rest-2.field-0 known.in_ok-pre.field-0 known.in_ok-build.field-0 k1 k2
+          k3 k4 k5 k6 k7
+        (sym known.chars.ensures.same ∙ nothing) in
+      rw (known.from.ensures.value, known.from-2.ensures.value) found
+
+  -- ---- The message of an error
+
+  pub error-impl-Display-for-Error-fmt-returns : error-impl-Display-for-Error-fmt-returns-goal {𝓁}
+  error-impl-Display-for-Error-fmt-returns known =
+      elim known.match-kind.branch [
+        | inl way ↦ rw way.value-is (writes_some _ way.write_str.ensures.value tt)
+        | inr (inl way) ↦ rw way.value-is (weakened (way.write!write_fmt.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inl way)) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-UnexpectedChar.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inl way))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-UnexpectedCharAfter.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inl way)))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-ExpectedCommaFound.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inr (inl way))))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-LeadingZero.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-Overflow.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-EmptySegment.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-IllegalCharacter.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ rw way.value-is
+          (weakened (way.write!write_fmt-in-WildcardNotTheOnlyComparator.ensures.shows refl) λ _ _. tt)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦ rw way.value-is
+          (writes_some _ way.write_str-in-UnexpectedAfterWildcard.ensures.value tt)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))) ↦ rw way.value-is
+          (writes_some _ way.write_str-in-ExcessiveComparators.ensures.value tt)
+      ]
+
+  -- ---- Writing
+
+  pub show-text-returns : show-text-returns-goal {𝓁}
+  show-text-returns known =
+      let v = known.args.version.now in
+      let (ok, plain, start) = known.format!new.ensures.value in
+      let (ok_1, plain_1, writes_1) = known.format!display.ensures.value refl ok in
+      let (ok_2, plain_2, writes_2) = known.format!display-2.ensures.value refl ok_1 in
+      let (_, _, writes_3) = known.format!display-3.ensures.value refl ok_2 in
+      let one = then_number start (writes_1 plain).1 (writes_1 plain).2 in
+      let two = then_number one (writes_2 plain_1).1 (writes_2 plain_1).2 in
+      let three = then_number two (writes_3 plain_2).1 (writes_3 plain_2).2 in
+      let numbers = known.format!format-text.ensures.value ∙ three ∙ append-nil _ in
+      let with_pre : known.if-not-is_empty.text ≡ known.format!format-text.result ++ marked hyphen v.pre =
+        elim known.if-not-is_empty.branch [
+          | inl way ↦
+            way.text-is ∙ marked_after hyphen way.push.ensures.value way.push_str.ensures.value way.as_str.ensures.same
+              (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is) refl
+          | inr way ↦ way.text-is ∙ not_marked hyphen v.pre (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is)
+        ] in
+      let with_build : known.if-not-is_empty-2.text ≡ known.if-not-is_empty.text ++ marked plus v.build =
+        elim known.if-not-is_empty-2.branch [
+          | inl way ↦
+            way.text-is ∙ marked_after plus way.push-then-not-is_empty.ensures.value
+              way.push_str-then-not-is_empty.ensures.value way.as_str-then-not-is_empty.ensures.same
+              (sym known.is_empty-2.ensures.value ∙ way.if-not-is_empty-2.is) refl
+          | inr way ↦
+            way.text-is ∙ not_marked plus v.build (sym known.is_empty-2.ensures.value ∙ way.if-not-is_empty-2.is)
+        ] in
+      with_build ∙ ap (λ it. it ++ marked plus v.build) (with_pre ∙ ap (λ it. it ++ marked hyphen v.pre) numbers)
+        ∙ grind only append_assoc
+
+  -- ---- Reading a requirement
+
+  pub requirement-part-returns-in_err-number : requirement-part-returns-in_err-number-goal {𝓁}
+  requirement-part-returns-in_err-number known =
+      let text = known.in-Some.field-0.now in
+      let none_there = read_err (number_reads text known.number-number.result known.number-number.ensures.value)
+        known.in_err-number.is in
+      part_number known.args.after_a_wildcard known.args.text.now text
+          (is_after known.after-rest.ensures.value known.in-Some.is)
+          (no_wildcard text known.after_wildcard.ensures.value known.in-None-after_wildcard.is)
+          known.if-after_a_wildcard.is
+        ∙ fails_at (λ (n, rest). some (Part.Given n, rest)) none_there
+
+  pub requirement-part-returns : requirement-part-returns-goal {𝓁}
+  requirement-part-returns known =
+      let text = known.in-Some.field-0.now in
+      let found = read_ok (number_reads text known.number-number.result known.number-number.ensures.value)
+        known.in_ok-number.is in
+      part_number known.args.after_a_wildcard known.args.text.now text
+          (is_after known.after-rest.ensures.value known.in-Some.is)
+          (no_wildcard text known.after_wildcard.ensures.value known.in-None-after_wildcard.is)
+          known.if-after_a_wildcard.is
+        ∙ goes_to (λ (n, rest). some (Part.Given n, rest)) found
+
+  pub requirement-requirement-pieces-init : requirement-requirement-pieces-init-goal {𝓁}
+  requirement-requirement-pieces-init known =
+      let text = known.after_spaces-text.result.now in
+      let other = no_wildcard text known.after_wildcard.ensures.value known.in-None.is in
+      (31, rw known.new-comparators.ensures.value refl,
+        rw known.new-comparators.ensures.value (after_nothing (comparators 32 text))
+          ∙ sym (several known.args.text.now text known.after_spaces-text.ensures.value other))
+
+  pub requirement-requirement-pieces-preserved : requirement-requirement-pieces-preserved-goal {𝓁}
+  requirement-requirement-pieces-preserved known =
+      let (n, count, so_far) = known.pieces.invariant in
+      let it = known.in-Ok.field-0 in
+      let read = read_ok known.comparator.ensures.value known.in-Ok.is in
+      let more : behind is_space it.2.now ≡ comma ∷ known.in-Some-after.field-0.now =
+        sym known.after_spaces-rest-2.ensures.value ∙ is_after known.after-rest.ensures.value known.in-Some-after.is in
+      let longer : length known.borrow-push.new ≡ length known.pieces.comparators + 1 =
+        ap length known.push.ensures.value ∙ length-append known.pieces.comparators [ it.0 ] in
+      let (m, n_is) = not_last n (omega only (count, longer, known.len.ensures.value, known.if-len-eq32.is)) in
+      let next =
+        next_piece known.pieces.comparators (suc m) known.pieces.text.now it.2.now known.in-Some-after.field-0.now
+        it.0 read more in
+      (m, omega only (count, longer, n_is),
+        ap₂ (λ done text. After done (comparators (suc m) text)) known.push.ensures.value
+            known.after_spaces-text-2.ensures.value
+          ∙ sym next
+          ∙ ap (λ n. After known.pieces.comparators (comparators (suc n) known.pieces.text.now)) (sym n_is)
+          ∙ so_far)
+
+  -- The comparator, as far as it is read.
+  pub requirement-comparator-returns-in_err-major : requirement-comparator-returns-in_err-major-goal {𝓁}
+  requirement-comparator-returns-in_err-major known =
+      let (op, rest) = known.operator-op.result in
+      let k = read_err (number_reads _ _ known.number-major.ensures.value) known.in_err-major.is in
+      from_major known.args.text.now op rest.now known.after_spaces.result.now known.operator-op.ensures.value
+          known.after_spaces.ensures.value
+        ∙ fails_at (λ (major, text). from_minor op major text) k
+
+  pub requirement-comparator-returns-in_err-minor : requirement-comparator-returns-in_err-minor-goal {𝓁}
+  requirement-comparator-returns-in_err-minor known =
+      let (op, rest) = known.operator-op.result in
+      let k1 = read_ok (number_reads _ _ known.number-major.ensures.value) known.in_ok-major.is in
+      let k2 = read_err known.part-minor.ensures.value known.in_err-minor.is in
+      let major = known.in_ok-major.field-0.0 in
+      from_major known.args.text.now op rest.now known.after_spaces.result.now known.operator-op.ensures.value
+          known.after_spaces.ensures.value
+        ∙ goes_to (λ (major, text). from_minor op major text) k1
+        ∙ fails_at (λ (minor, text). from_patch op major minor text) k2
+
+  pub requirement-comparator-returns-in_err-patch : requirement-comparator-returns-in_err-patch-goal {𝓁}
+  requirement-comparator-returns-in_err-patch known =
+      let (op, rest) = known.operator-op.result in
+      let major = known.in_ok-major.field-0.0 in
+      let minor = known.in_ok-minor.field-0.0 in
+      let k = read_err known.part-patch.ensures.value known.in_err-patch.is in
+      to_patch known.args.text.now op rest.now known.after_spaces.result.now known.in_ok-major.field-0
+          known.in_ok-minor.field-0 known.operator-op.ensures.value known.after_spaces.ensures.value
+          (read_ok (number_reads _ _ known.number-major.ensures.value) known.in_ok-major.is)
+          (read_ok known.part-minor.ensures.value known.in_ok-minor.is)
+        ∙ fails_at (λ (patch, text). after_numbers (made op major minor patch) patch text)
+          (ap (λ wild. part_at wild known.in_ok-minor.field-0.1.now) (sym known.is_wildcard.ensures.value) ∙ k)
+
+  pub requirement-comparator-returns-in_err-pre : requirement-comparator-returns-in_err-pre-goal {𝓁}
+  requirement-comparator-returns-in_err-pre known =
+      let op = known.operator-op.result.0 in
+      let major = known.in_ok-major.field-0.0 in
+      let minor = known.in_ok-minor.field-0.0 in
+      let rest = known.in_ok-patch.field-0.1.now in
+      let k = read_err (marked_reads true hyphen rest _ known.marked-pre.ensures.value) known.in_err-pre.is in
+      to_tail known.args.text.now op known.operator-op.result.1.now known.after_spaces.result.now
+          known.in_ok-major.field-0
+          known.in_ok-minor.field-0 known.in_ok-patch.field-0 known.operator-op.ensures.value
+          known.after_spaces.ensures.value
+          (read_ok (number_reads _ _ known.number-major.ensures.value) known.in_ok-major.is)
+          (read_ok known.part-minor.ensures.value known.in_ok-minor.is)
+          (ap (λ wild. part_at wild known.in_ok-minor.field-0.1.now) (sym known.is_wildcard.ensures.value)
+            ∙ read_ok known.part-patch.ensures.value known.in_ok-patch.is)
+        ∙ ap (λ patch. after_numbers (made op major minor patch) patch rest) known.in-Given.is
+        ∙ fails_at (λ (pre, text). then (marked_at false plus text) λ (_, text).
+          some (made op major minor (Part.Given known.in-Given.field-0) pre, text)) k
+
+  pub requirement-comparator-returns-in_err-build : requirement-comparator-returns-in_err-build-goal {𝓁}
+  requirement-comparator-returns-in_err-build known =
+      let op = known.operator-op.result.0 in
+      let major = known.in_ok-major.field-0.0 in
+      let minor = known.in_ok-minor.field-0.0 in
+      let rest = known.in_ok-patch.field-0.1.now in
+      let (pre, after_pre) = known.in_ok-pre.field-0 in
+      let k = read_ok (marked_reads true hyphen rest _ known.marked-pre.ensures.value) known.in_ok-pre.is in
+      let k' =
+        read_err (marked_reads false plus after_pre.now _ known.marked-build.ensures.value) known.in_err-build.is in
+      to_tail known.args.text.now op known.operator-op.result.1.now known.after_spaces.result.now
+          known.in_ok-major.field-0
+          known.in_ok-minor.field-0 known.in_ok-patch.field-0 known.operator-op.ensures.value
+          known.after_spaces.ensures.value
+          (read_ok (number_reads _ _ known.number-major.ensures.value) known.in_ok-major.is)
+          (read_ok known.part-minor.ensures.value known.in_ok-minor.is)
+          (ap (λ wild. part_at wild known.in_ok-minor.field-0.1.now) (sym known.is_wildcard.ensures.value)
+            ∙ read_ok known.part-patch.ensures.value known.in_ok-patch.is)
+        ∙ ap (λ patch. after_numbers (made op major minor patch) patch rest) known.in-Given.is
+        ∙ goes_to (λ (pre, text). then (marked_at false plus text) λ (_, text).
+          some (made op major minor (Part.Given known.in-Given.field-0) pre, text)) k
+        ∙ fails_at (λ (_, text). some (made op major minor (Part.Given known.in-Given.field-0) pre.now, text)) k'
+
+  pub requirement-comparator-returns : requirement-comparator-returns-goal {𝓁}
+  requirement-comparator-returns known =
+      let (op, after_op) = known.operator-op.result in
+      let major = known.in_ok-major.field-0.0 in
+      let minor = known.in_ok-minor.field-0.0 in
+      let patch = known.in_ok-patch.field-0.0 in
+      let rest = known.in_ok-patch.field-0.1.now in
+      let pre_text = known.match-patch.value-field-0.now in
+      let left = known.match-patch.value-field-2.now in
+      let op_is : known.match-op.op ≡ operator_or op (is_wild minor || is_wild patch) =
+        elim known.match-op.branch [
+          | inl way ↦ way.op-is ∙ sym (ap (λ it. operator_or it (is_wild minor || is_wild patch)) way.in-Some.is)
+          | inr way ↦ way.op-is ∙ elim way.after-if-is_wildcard.branch [
+            | inl last ↦ last.op-is ∙ sym (rw way.in-None.is (elim last.after-if-is_wildcard-in-None.branch [
+              | inl here ↦ rw (sym way.is_wildcard-in-None.ensures.value ∙ here.if-is_wildcard.is) refl
+              | inr here ↦
+                rw (sym way.is_wildcard-in-None.ensures.value ∙ here.if-is_wildcard.is,
+                  sym here.is_wildcard-else-is_wildcard.ensures.value ∙ here.if-is_wildcard-else-is_wildcard.is) refl
+            ]))
+            | inr last ↦ last.op-is ∙ sym (rw (way.in-None.is,
+                sym way.is_wildcard-in-None.ensures.value ∙ last.if-is_wildcard.is,
+                sym last.is_wildcard-else-is_wildcard.ensures.value ∙ last.if-is_wildcard-else-is_wildcard.is) refl)
+          ]
+        ] in
+      let tail : after_numbers (made op major minor patch) patch rest
+        ≡ some (made op major minor patch pre_text, left) =
+        elim known.match-patch.branch [
+          | inl way ↦
+            let (pre, after_pre) = way.in_ok-pre.field-0 in
+            let k = read_ok (marked_reads true hyphen rest _ way.marked-pre.ensures.value) way.in_ok-pre.is in
+            let k' =
+              read_ok (marked_reads false plus after_pre.now _ way.marked-build.ensures.value) way.in_ok-build.is in
+            given_tail (made op major minor patch) patch way.in-Given.field-0 rest pre.now after_pre.now
+              way.in_ok-build.field-0.0.now way.in_ok-build.field-0.1.now pre_text left way.in-Given.is k k'
+              (ap (λ it. it.now) way.value-field-0-is) (ap (λ it. it.now) way.value-field-2-is)
+          | inr (inl way) ↦
+            rw (way.in-Wildcard.is, ap (λ it. it.now) way.value-field-0-is, ap (λ it. it.now) way.value-field-2-is) refl
+          | inr (inr way) ↦
+            rw (way.in-Missing.is, ap (λ it. it.now) way.value-field-0-is, ap (λ it. it.now) way.value-field-2-is) refl
+        ] in
+      to_tail known.args.text.now op after_op.now known.after_spaces.result.now known.in_ok-major.field-0
+          known.in_ok-minor.field-0 known.in_ok-patch.field-0 known.operator-op.ensures.value
+          known.after_spaces.ensures.value
+          (read_ok (number_reads _ _ known.number-major.ensures.value) known.in_ok-major.is)
+          (read_ok known.part-minor.ensures.value known.in_ok-minor.is)
+          (ap (λ wild. part_at wild known.in_ok-minor.field-0.1.now) (sym known.is_wildcard.ensures.value)
+            ∙ read_ok known.part-patch.ensures.value known.in_ok-patch.is)
+        ∙ tail
+        ∙ ap (λ it. some (it, left)) (made_same op major minor patch pre_text known.match-op.op known.number.result
+          known.number-2.result known.from.result op_is known.number.ensures.value known.number-2.ensures.value
+          known.from.ensures.value)
+
+  -- ---- Writing a requirement
+
+  pub show-push_number-returns : show-push_number-returns-goal {𝓁}
+  show-push_number-returns known =
+      let (ok, plain, start) = known.format!new.ensures.value in
+      let (_, _, writes) = known.format!display.ensures.value refl ok in
+      let number = then_number start (writes plain).1 (writes plain).2 in
+      known.push_str.ensures.value
+        ∙ ap (λ it. known.args.text.old ++ it) (known.as_str.ensures.value ∙ known.format!format.ensures.value
+          ∙ number ∙ append-nil _)
+
+  pub show-push_comparator-returns-else-minor : show-push_comparator-returns-else-minor-goal {𝓁}
+  show-push_comparator-returns-else-minor known =
+      rw (known.in-None.is, known.push_str-else-minor.ensures.value, known.star.ensures.value,
+          known.push_number.ensures.value, known.push_str.ensures.value, known.op_text.ensures.value)
+        (grind only append_assoc)
+
+  pub show-push_comparator-returns-else-patch : show-push_comparator-returns-else-patch-goal {𝓁}
+  show-push_comparator-returns-else-patch known =
+      rw (known.in-Some.is, known.in-None-patch.is, known.push_str-else-patch.ensures.value,
+          known.star-else-patch.ensures.value, known.push_number-2.ensures.value, known.push.ensures.value,
+          known.push_number.ensures.value, known.push_str.ensures.value, known.op_text.ensures.value)
+        (grind only append_assoc)
+
+  pub show-push_comparator-returns : show-push_comparator-returns-goal {𝓁}
+  show-push_comparator-returns known =
+      let pre = known.args.comparator.now.pre in
+      let last : known.args.text.new ≡ known.borrow-push_number-3.new ++ marked hyphen pre =
+        elim known.if-not-is_empty.branch [
+          | inl way ↦
+            marked_after hyphen way.push-then-not-is_empty.ensures.value way.push_str-then-not-is_empty.ensures.value
+              way.as_str.ensures.same (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is) refl
+          | inr way ↦
+            way.end-text ∙ not_marked hyphen pre (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is)
+        ] in
+      rw (known.in-Some.is, known.in-Some-patch.is, last, known.push_number-3.ensures.value, known.push-2.ensures.value,
+          known.push_number-2.ensures.value, known.push.ensures.value, known.push_number.ensures.value,
+          known.push_str.ensures.value, known.op_text.ensures.value)
+        (grind only append_assoc)
+
+  pub show-impl-Display-for-VersionReq-fmt-loop-comparator-preserved :
+    show-impl-Display-for-VersionReq-fmt-loop-comparator-preserved-goal {𝓁}
+  show-impl-Display-for-VersionReq-fmt-loop-comparator-preserved known =
+      let last = next_there known.next.ensures.value known.in-Some-next.is in
+      rw (known.push_comparator-2.ensures.value, known.push_str.ensures.value)
+          (grind only append_assoc)
+        ∙ ap (λ it. known.loop-comparator.text ++ more_text it) (sym last)
+        ∙ known.loop-comparator.invariant
+
+  pub show-impl-Display-for-VersionReq-fmt-returns : show-impl-Display-for-VersionReq-fmt-returns-goal {𝓁}
+  show-impl-Display-for-VersionReq-fmt-returns known =
+      let last = nothing_next known.next.ensures.value known.in-None-next.is in
+      writes_some _ known.write_str-2.ensures.value
+        (known.as_str.ensures.value
+          ∙ sym (append-nil known.loop-comparator.text)
+          ∙ ap (λ it. known.loop-comparator.text ++ more_text it) (sym last)
+          ∙ known.loop-comparator.invariant)

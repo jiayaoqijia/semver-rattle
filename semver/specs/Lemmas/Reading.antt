@@ -1,0 +1,155 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text is the text of one version at most.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Decimal use of_natural, value_after
+from Rattle.semver.specs.Grammar use
+    all, dot, each, has_leading_zero, hyphen, identifiers, in_first, is_build, is_digit, is_empty, is_identifier,
+    is_identifier_character, is_pre_release, plus
+from Rattle.semver.specs.Lemmas.Digits use natural_digits, natural_value
+from Rattle.semver.specs.Lemmas.Runs use behind-joined, behind-stops, front-joined, front-stops
+from Rattle.semver.specs.Scanning use behind, front, is_part, starts
+from Rattle.semver.specs.Text use is_valid, marked, text_of
+from Rattle.semver.types use Version
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Identifiers are made of `is_part`
+
+first_kept : (is : List ℕ → Bool) (c : ℕ) (texts : List (List ℕ))
+    → ((text : List ℕ) → is (c ∷ text) ≡ true → (is_identifier_character c ≡ true) × (is text ≡ true))
+    → each is (in_first c texts) ≡ true
+    → (is_identifier_character c ≡ true) × (each is texts ≡ true)
+first_kept is c [] implies h = ((implies [] (grind only h)).0, refl)
+first_kept is c (text ∷ others) implies h =
+    let it = implies text (grind only h) in
+    (it.0, grind only (it.1, h))
+
+characters : (text : List ℕ) → each (all is_identifier_character) (identifiers text) ≡ true → all is_part text ≡ true
+characters [] _ = refl
+characters (c ∷ rest) h = go (eqb c dot) refl (characters rest)
+  where
+    go : (b : Bool) → eqb c dot ≡ b
+        → (each (all is_identifier_character) (identifiers rest) ≡ true → all is_part rest ≡ true)
+        → all is_part (c ∷ rest) ≡ true
+    go true e later = grind only (e, later (grind only (h, e)))
+    go false e later =
+        let it = first_kept (all is_identifier_character) c (identifiers rest) (λ _ k. (grind only k, grind only k))
+          (grind only (h, e)) in
+        grind only (it.0, later it.1)
+
+pub each-implies : (is other : List ℕ → Bool) (texts : List (List ℕ))
+    → ((text : List ℕ) → is text ≡ true → other text ≡ true)
+    → each is texts ≡ true
+    → each other texts ≡ true
+each-implies _ _ [] _ _ = refl
+each-implies is other (text ∷ others) implies h = grind only (implies text, each-implies is other others implies, h)
+
+pub pre_release_part : (text : List ℕ) → is_pre_release text ≡ true → all is_part text ≡ true
+pre_release_part text h = characters text
+    (each-implies (λ it. is_identifier it && not (has_leading_zero it)) (all is_identifier_character) (identifiers text)
+      (λ _ k. grind only k) h)
+
+pub build_part : (text : List ℕ) → is_build text ≡ true → all is_part text ≡ true
+build_part text h = characters text
+    (each-implies is_identifier (all is_identifier_character) (identifiers text) (λ _ k. grind only k) h)
+
+-- ---- The parts of a version's text
+
+abbrev pub tail_of : Version (List ℕ) (List ℕ) → List ℕ
+tail_of v = marked hyphen v.pre ++ marked plus v.build
+
+abbrev pub patch_on : Version (List ℕ) (List ℕ) → List ℕ
+patch_on v = of_natural v.patch ++ tail_of v
+
+abbrev pub minor_on : Version (List ℕ) (List ℕ) → List ℕ
+minor_on v = of_natural v.minor ++ (dot ∷ patch_on v)
+
+pub cut_number : (n : ℕ) (rest : List ℕ) → starts is_digit rest ≡ false
+    → (front is_digit (of_natural n ++ rest) ≡ of_natural n) × (behind is_digit (of_natural n ++ rest) ≡ rest)
+cut_number n rest h =
+    (front-joined is_digit (of_natural n) rest (natural_digits n)
+        ∙ ap (λ it. of_natural n ++ it) (front-stops is_digit rest h)
+        ∙ append-nil (of_natural n),
+      behind-joined is_digit (of_natural n) rest (natural_digits n) ∙ behind-stops is_digit rest h)
+
+pub tail_starts : (v : Version (List ℕ) (List ℕ)) → starts is_digit (tail_of v) ≡ false
+tail_starts v = go v.pre v.build
+  where
+    go : (pre build : List ℕ) → starts is_digit (marked hyphen pre ++ marked plus build) ≡ false
+    go [] [] = refl
+    go [] (_ ∷ _) = refl
+    go (_ ∷ _) _ = refl
+
+pub cut_part : (part rest : List ℕ) → all is_part part ≡ true → starts is_part rest ≡ false
+    → (front is_part (part ++ rest) ≡ part) × (behind is_part (part ++ rest) ≡ rest)
+cut_part part rest h k =
+    (front-joined is_part part rest h ∙ ap (λ it. part ++ it) (front-stops is_part rest k) ∙ append-nil part,
+      behind-joined is_part part rest h ∙ behind-stops is_part rest k)
+
+pub build_starts : (build : List ℕ) → starts is_part (marked plus build) ≡ false
+build_starts [] = refl
+build_starts (_ ∷ _) = refl
+
+pub pre_characters : (v : Version (List ℕ) (List ℕ)) → is_valid v ≡ true → all is_part v.pre ≡ true
+pre_characters v h = go v.pre (pre_release_part v.pre) (grind only h)
+  where
+    go : (pre : List ℕ) → (is_pre_release pre ≡ true → all is_part pre ≡ true)
+        → (is_empty pre || is_pre_release pre) ≡ true
+        → all is_part pre ≡ true
+    go [] _ _ = refl
+    go (_ ∷ _) holds k = holds k
+
+same_number : (m n : ℕ) (xs ys : List ℕ)
+    → starts is_digit xs ≡ false
+    → starts is_digit ys ≡ false
+    → of_natural m ++ xs ≡ of_natural n ++ ys
+    → (m ≡ n) × (xs ≡ ys)
+same_number m n xs ys h k same =
+    let one = cut_number m xs h in
+    let other = cut_number n ys k in
+    let texts : of_natural m ≡ of_natural n = sym one.0 ∙ ap (front is_digit) same ∙ other.0 in
+    (sym (natural_value m) ∙ ap (value_after 0) texts ∙ natural_value n,
+      sym one.1 ∙ ap (behind is_digit) same ∙ other.1)
+
+same_marked : (mark : ℕ) (xs ys : List ℕ) → marked mark xs ≡ marked mark ys → xs ≡ ys
+same_marked _ [] [] _ = refl
+same_marked _ [] (_ ∷ _) same = absurd (cc only same)
+same_marked _ (_ ∷ _) [] same = absurd (cc only same)
+same_marked _ (_ ∷ _) (_ ∷ _) same = cc only same
+
+same_tail : (pre build pre' build' : List ℕ)
+    → all is_part pre ≡ true
+    → all is_part pre' ≡ true
+    → marked hyphen pre ++ marked plus build ≡ marked hyphen pre' ++ marked plus build'
+    → (pre ≡ pre') × (build ≡ build')
+same_tail [] build [] build' _ _ same = (refl, same_marked plus build build' same)
+same_tail [] [] (_ ∷ _) _ _ _ same = absurd (cc only same)
+same_tail [] (_ ∷ _) (_ ∷ _) _ _ _ same = absurd (grind only same)
+same_tail (_ ∷ _) _ [] [] _ _ same = absurd (cc only same)
+same_tail (_ ∷ _) _ [] (_ ∷ _) _ _ same = absurd (grind only same)
+same_tail (c ∷ pre) build (d ∷ pre') build' h k same =
+    let one = cut_part (c ∷ pre) (marked plus build) h (build_starts build) in
+    let other = cut_part (d ∷ pre') (marked plus build') k (build_starts build') in
+    let inner : (c ∷ pre) ++ marked plus build ≡ (d ∷ pre') ++ marked plus build' = cc only same in
+    (sym one.0 ∙ ap (front is_part) inner ∙ other.0,
+      same_marked plus build build' (sym one.1 ∙ ap (behind is_part) inner ∙ other.1))
+
+-- Two versions with one text are the same, so a text can be read in one way only.
+pub one_version : (v w : Version (List ℕ) (List ℕ))
+    → is_valid v ≡ true
+    → is_valid w ≡ true
+    → text_of v ≡ text_of w
+    → v ≡ w
+one_version v w h k same =
+    let major = same_number v.major w.major (dot ∷ minor_on v) (dot ∷ minor_on w) refl refl same in
+    let after_dot : minor_on v ≡ minor_on w = cc only major.1 in
+    let minor = same_number v.minor w.minor (dot ∷ patch_on v) (dot ∷ patch_on w) refl refl after_dot in
+    let after_dot' : patch_on v ≡ patch_on w = cc only minor.1 in
+    let patch = same_number v.patch w.patch (tail_of v) (tail_of w) (tail_starts v) (tail_starts w) after_dot' in
+    let tail = same_tail v.pre v.build w.pre w.build (pre_characters v h) (pre_characters w k) patch.1 in
+    λ i. record { major = major.0 i; minor = minor.0 i; patch = patch.0 i; pre = tail.0 i; build = tail.1 i }

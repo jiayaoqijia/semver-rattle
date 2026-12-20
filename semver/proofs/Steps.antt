@@ -1,0 +1,285 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the functions of `parse` know at a place of the text.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_at
+from Rattle.semver.crate.proofs.Identifiers use
+    Passed, are_good, cut_at, is_good, no_part, part_found, passed_more, then_dot, then_end
+from Rattle.semver.crate.proofs.Places use take_here
+from Rattle.semver.specs.Grammar use all, dot, has_leading_zero, is_digit, is_empty, is_identifier_character
+from Rattle.semver.specs.Lemmas.Runs use all-both, all-implies, behind-starts, front-all, front-behind
+from Rattle.semver.specs.Parts use IsPart, allows
+from Rattle.semver.specs.Scanning use behind, front, is_part, starts
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, get_elem?, length, lengths, take, take-append-drop
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Places
+
+pub at_place : (text : List ℕ) (n : ℕ) {c : ℕ}
+    → get_elem? text n ≡ some c
+    → text ≡ take n text ++ (c ∷ drop (suc n) text)
+at_place text n found = sym (take-append-drop n text) ∙ ap (λ it. take n text ++ it) (drop_at text n found)
+
+pub starts_at : (is : ℕ → Bool) (text : List ℕ) (n : ℕ) {c : ℕ}
+    → get_elem? text n ≡ some c
+    → starts is (drop n text) ≡ is c
+starts_at is text n found = ap (starts is) (drop_at text n found)
+
+pub starts_end : (is : ℕ → Bool) (text : List ℕ) (n : ℕ) → length text ≤ n → starts is (drop n text) ≡ false
+starts_end is text n h = ap (starts is) (drop_of_length-le text h)
+
+pub some_taken : (text : List ℕ) (n : ℕ) → 0 < n → n ≤ length text → is_empty (take n text) ≡ false
+some_taken _ zero h _ = absurd (omega only h)
+some_taken [] (suc _) _ h = absurd (grind only (h, lengths))
+some_taken (_ ∷ _) (suc _) _ _ = refl
+
+pub none_taken : (text : List ℕ) (n : ℕ) → n ≤ 0 → take n text ≡ []
+none_taken _ zero _ = refl
+none_taken _ (suc _) h = absurd (omega only h)
+
+empty_is : (text : List ℕ) → is_empty text ≡ eqb (length text) 0
+empty_is [] = refl
+empty_is (_ ∷ _) = grind only lengths
+
+never : (b : Bool) → (b && false) ≡ false
+never true = refl
+never false = refl
+
+-- ---- The first identifier
+
+bad_first : (is_pre : Bool) (text : List ℕ)
+    → is_good is_pre (front is_identifier_character text) ≡ false
+    → are_good is_pre (front is_part text) ≡ false
+bad_first is_pre text bad = go (behind is_identifier_character text) refl
+  where
+    run : List ℕ
+    run = front is_identifier_character text
+    whole : run ++ behind is_identifier_character text ≡ text
+    whole = front-behind is_identifier_character text
+    characters : all is_identifier_character run ≡ true
+    characters = front-all is_identifier_character text
+    go : (rest : List ℕ) → behind is_identifier_character text ≡ rest → are_good is_pre (front is_part text) ≡ false
+    go [] e =
+        let last = then_end is_pre run [] characters refl in
+        ap (λ it. are_good is_pre (front is_part it)) (sym whole ∙ ap (λ it. run ++ it) e)
+          ∙ ap (are_good is_pre) last.0 ∙ last.1 ∙ bad
+    go (c ∷ rest) e = by_dot (eqb c dot) refl
+      where
+        by_dot : (b : Bool) → eqb c dot ≡ b → are_good is_pre (front is_part text) ≡ false
+        by_dot true is =
+            let same : c ∷ rest ≡ dot ∷ rest = ap (λ it. it ∷ rest) (grind only is) in
+            ap (λ it. are_good is_pre (front is_part it)) (sym whole ∙ ap (λ it. run ++ it) (e ∙ same))
+              ∙ then_dot is_pre run rest characters
+              ∙ ap (λ it. it && are_good is_pre (front is_part rest)) bad
+        by_dot false is =
+            let stops : is_part c ≡ false =
+              grind only (is, sym (ap (starts is_identifier_character) e)
+                ∙ behind-starts is_identifier_character text) in
+            let last = then_end is_pre run (c ∷ rest) characters stops in
+            ap (λ it. are_good is_pre (front is_part it)) (sym whole ∙ ap (λ it. run ++ it) e)
+              ∙ ap (are_good is_pre) last.0 ∙ last.1 ∙ bad
+
+pub good_run : (is_pre : Bool) (run : List ℕ)
+    → all is_identifier_character run ≡ true
+    → is_empty run ≡ false
+    → (is_pre && has_leading_zero run) ≡ false
+    → is_good is_pre run ≡ true
+good_run is_pre run h k short = grind only (h, k, short)
+
+zero_by_places : (run : List ℕ) {c : ℕ}
+    → get_elem? run 0 ≡ some c
+    → has_leading_zero run ≡ (eqb c 48 && (not (eqb (length run) 1) && all is_digit run))
+zero_by_places [] found = absurd (grind only found)
+zero_by_places (_ ∷ []) _ = grind only lengths
+zero_by_places (c ∷ d ∷ rest) found = grind only (found, lengths)
+
+mod _ (is_pre : Bool) (text : List ℕ) (start end : ℕ) (fits : start
+    ≤ length text) (passed : Passed is_pre (take start text))
+    (e : end ≡ start + length (front is_identifier_character (drop start text))) where
+  abbrev done : List ℕ
+  done = take start text
+
+  abbrev run : List ℕ
+  run = front is_identifier_character (drop start text)
+
+  cut : (take end text ≡ done ++ run) × (drop end text ≡ behind is_identifier_character (drop start text))
+  cut = cut_at start text fits end e
+
+  long : length run ≡ end - start
+  long = omega only e
+
+  characters : all is_identifier_character run ≡ true
+  characters = front-all is_identifier_character (drop start text)
+
+  within : end ≤ length text
+  within =
+      let whole = ap length (front-behind is_identifier_character (drop start text)) in
+      grind only (whole, lengths, e, fits)
+
+  pub end_within : (start ≤ end) × (end ≤ length text)
+  end_within = (omega only e, within)
+
+  run_is : drop start (take end text) ≡ run
+  run_is =
+      let count : start ≡ length done = grind only (lengths, fits) in
+      ap (drop start) cut.0 ∙ behind_done done count
+    where
+      behind_done : (xs : List ℕ) {n : ℕ} → n ≡ length xs → drop n (xs ++ run) ≡ run
+      behind_done [] same = ap (λ n. drop n run) same
+      behind_done (x ∷ xs) {n = zero} same = absurd (grind only (same, lengths))
+      behind_done (x ∷ xs) {n = suc n} same = behind_done xs (grind only (same, lengths))
+
+  -- An identifier is empty where there has to be one.
+  pub nothing_here : (it : RefValue (List ℕ) × RefValue (List ℕ))
+      → end ≡ start
+      → (0 < start) ⊎ (get_elem? text end ≡ some dot)
+      → IsPart is_pre text it
+      → ⊥
+  nothing_here it same needed =
+      no_part is_pre text done (drop start text) it (sym (take-append-drop start text)) passed (some_left needed)
+        (bad_first is_pre (drop start text) (ap (is_good is_pre) none))
+    where
+      none : run ≡ []
+      none = grind only (empty_is run, long, same, empty_means run)
+        where
+          empty_means : (text : List ℕ) → is_empty text ≡ true → text ≡ []
+          empty_means [] _ = refl
+          empty_means (_ ∷ _) h = absurd (grind only h)
+      some_left : (0 < start) ⊎ (get_elem? text end ≡ some dot)
+          → (is_empty done && is_empty (front is_part (drop start text))) ≡ false
+      some_left (inl more) =
+          ap (λ it. it && is_empty (front is_part (drop start text))) (some_taken text start more fits)
+      some_left (inr found) =
+          let first : front is_part (drop start text) ≡ dot ∷ front is_part (drop (suc start) text) =
+            ap (front is_part) (drop_at text start (ap (get_elem? text) (sym same) ∙ found)) in
+          ap (λ it. is_empty done && is_empty it) first ∙ never (is_empty done)
+
+  -- A number has a leading zero.
+  pub zero_here : (it : RefValue (List ℕ) × RefValue (List ℕ))
+      → is_pre ≡ true
+      → 1 < end - start
+      → get_elem? text start ≡ some 48
+      → all is_digit (drop start (take end text)) ≡ true
+      → IsPart is_pre text it
+      → ⊥
+  zero_here it pre more found digits =
+      no_part is_pre text done (drop start text) it (sym (take-append-drop start text)) passed some_left
+        (bad_first is_pre (drop start text) bad)
+    where
+      first : front is_identifier_character (drop start text)
+          ≡ 48 ∷ front is_identifier_character (drop (suc start) text)
+      first = ap (front is_identifier_character) (drop_at text start found)
+      bad : is_good is_pre run ≡ false
+      bad =
+          let zero_first = zero_by_places run (ap (λ it. get_elem? it 0) first) in
+          let all_digits = sym (ap (all is_digit) run_is) ∙ digits in
+          let many : eqb (length run) 1 ≡ false = grind only (long, more) in
+          let leading : has_leading_zero run ≡ true = rw (zero_first, many, all_digits) refl in
+          grind only (leading, pre)
+      some_left : (is_empty done && is_empty (front is_part (drop start text))) ≡ false
+      some_left =
+          ap (λ it. is_empty done && is_empty it) (ap (front is_part) (drop_at text start found))
+            ∙ never (is_empty done)
+
+  -- What the code knows when it goes on after these checks.
+  abbrev pub NoZero : Type 0
+  NoZero =
+      (is_pre ≡ false)
+      ⊎ ((end - start ≤ 1)
+        ⊎ (((c : ℕ) × (get_elem? text start ≡ some c) × (c ≢ 48)) ⊎
+          (all is_digit (drop start (take end text)) ≡ false)))
+
+  some_run : end ≢ start → is_empty run ≡ false
+  some_run apart = empty_is run ∙ grind only (long, apart, e)
+
+  good : end ≢ start → NoZero → is_good is_pre run ≡ true
+  good apart no_zero = good_run is_pre run characters (some_run apart) (go no_zero)
+    where
+      first_of : (run : List ℕ) → is_empty run ≡ false → (c : ℕ) × (get_elem? run 0 ≡ some c)
+      first_of [] h = absurd (grind only h)
+      first_of (c ∷ _) _ = (c, refl)
+      first : (c : ℕ) × (get_elem? run 0 ≡ some c)
+      first = first_of run (some_run apart)
+      leading : has_leading_zero run ≡ (eqb first.0 48 && (not (eqb (length run) 1) && all is_digit run))
+      leading = zero_by_places run first.1
+      go : NoZero → (is_pre && has_leading_zero run) ≡ false
+      go (inl other) = ap (λ it. it && has_leading_zero run) other
+      go (inr (inl short)) =
+          let one : eqb (length run) 1 ≡ true = grind only (long, short, apart, e) in
+          ap (λ it. is_pre && it) (rw (leading, one) (never (eqb first.0 48))) ∙ never is_pre
+      go (inr (inr (inl (c, found, other)))) =
+          let same : first.0 ≡ c = same_first c found in
+          let no : eqb first.0 48 ≡ false = grind only (same, other) in
+          ap (λ it. is_pre && it) (rw (leading, no) refl) ∙ never is_pre
+        where
+          same_first : (c : ℕ) → get_elem? text start ≡ some c → first.0 ≡ c
+          same_first c found =
+              at_front (drop start text) (sym (ap (λ it. get_elem? it 0) (drop_at text start found))) first.1
+            where
+              at_front : (left : List ℕ) → some c ≡ get_elem? left 0
+                  → get_elem? (front is_identifier_character left) 0 ≡ some first.0
+                  → first.0 ≡ c
+              at_front [] h _ = absurd (grind only h)
+              at_front (d ∷ left) h k = grind only (h, k)
+      go (inr (inr (inr other))) =
+          let no : all is_digit run ≡ false = sym (ap (all is_digit) run_is) ∙ other in
+          ap (λ it. is_pre && it) (rw (leading, no) (ap (λ it. eqb first.0 48 && it) (never (not (eqb (length run) 1)))
+            ∙ never (eqb first.0 48))) ∙ never is_pre
+
+  pub parts_to_end : all is_part (take end text) ≡ true
+  parts_to_end =
+      ap (all is_part) cut.0 ∙ all-both is_part done run
+        ∙ ap (λ it. it && all is_part run) passed.0
+        ∙ all-implies is_identifier_character is_part run (λ c h. grind only h) characters
+
+  pub goes_on : end ≢ start → NoZero → get_elem? text end ≡ some dot → (next : ℕ) → next ≡ end + 1
+      → (next ≤ length text) × Passed is_pre (take next text)
+  goes_on apart no_zero found next is =
+      let same : take next text ≡ done ++ (run ++ [ dot ]) =
+        take_here text end next found is ∙ ap (λ it. it ++ [ dot ]) cut.0 ∙ append_assoc done run [ dot ] in
+      (omega only (is, at_bound text end found),
+        subst (Passed is_pre) (sym same) (passed_more is_pre done run passed characters (good apart no_zero)))
+
+  pub ends_here : (parts : RefValue (List ℕ) × RefValue (List ℕ))
+      → parts.0.now ≡ take end text
+      → parts.1.now ≡ drop end text
+      → ((end ≢ start) × NoZero) ⊎ ((end ≡ start) × (start ≤ 0))
+      → (length text ≤ end) ⊎ ((c : ℕ) × (get_elem? text end ≡ some c) × (c ≢ dot))
+      → IsPart is_pre text parts
+  ends_here (part, rest) is_front is_rest found last =
+      let whole : text ≡ (done ++ run) ++ drop end text =
+        sym (take-append-drop end text) ∙ ap (λ it. it ++ drop end text) cut.0 in
+      let here = part_found is_pre text done run (drop end text) whole passed characters (stops last) (fine found) in
+      (here.0 ∙ ap (λ it. it ++ drop end text) (sym (is_front ∙ cut.0)) ∙ ap (λ it. part.now ++ it) (sym is_rest),
+        ap (starts is_part) is_rest ∙ here.1,
+        ap (allows is_pre) (is_front ∙ cut.0) ∙ here.2)
+    where
+      stops : (length text ≤ end) ⊎ ((c : ℕ) × (get_elem? text end ≡ some c) × (c ≢ dot))
+          → starts is_part (drop end text) ≡ false
+      stops (inl none) = starts_end is_part text end none
+      stops (inr (c, found, other)) =
+          let not_one : is_identifier_character c ≡ false =
+            sym (starts_at is_identifier_character text end found)
+              ∙ ap (starts is_identifier_character) cut.1
+              ∙ behind-starts is_identifier_character (drop start text) in
+          starts_at is_part text end found ∙ grind only (not_one, other)
+      fine : ((end ≢ start) × NoZero) ⊎ ((end ≡ start) × (start ≤ 0))
+          → ((is_empty done && is_empty run) || is_good is_pre run) ≡ true
+      fine (inl (apart, no_zero)) =
+          ap (λ it. (is_empty done && is_empty run) || it) (good apart no_zero) ∙ truly (is_empty done && is_empty run)
+        where
+          truly : (b : Bool) → (b || true) ≡ true
+          truly true = refl
+          truly false = refl
+      fine (inr (same, first)) =
+          let one : is_empty done ≡ true = ap is_empty (none_taken text start first) in
+          let two : is_empty run ≡ true = empty_is run ∙ grind only (long, same) in
+          rw (one, two) refl

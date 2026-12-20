@@ -1,0 +1,14 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions.
+
+pub mod Runs
+pub mod Digits
+pub mod Reading
+pub mod Orders
+pub mod RoundTrip
+-- `one_version`: no text is the text of two versions.
+pub from Reading use one_version
+-- `read_back`: what `Version::parse` gives for the text of a version is that version.
+pub from RoundTrip use read_back

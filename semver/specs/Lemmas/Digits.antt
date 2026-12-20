@@ -1,0 +1,109 @@
+-- Copyright 2026 The semver-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Digits without a leading zero are the text of their number.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral, last_digit
+from Rattle.core.specs.Numbers.Decimal use AreDigits, digit, digits_within, of_natural, value_after
+from Rattle.semver.specs.Grammar use all, has_leading_zero, is_digit, is_empty
+from Rattle.semver.specs.Scanning use starts
+from native.Bool use eqb, ltb
+from native.Nat use zero-add
+from std.Bool use Bool, false, true
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+are_digits : (text : List ℕ) → AreDigits text → all is_digit text ≡ true
+are_digits [] _ = refl
+are_digits (c ∷ rest) h = grind only (h.0.0, h.0.1, are_digits rest h.1)
+
+pub natural_digits : (n : ℕ) → all is_digit (of_natural n) ≡ true
+natural_digits n = are_digits (of_natural n) (is_numeral n).1
+
+pub natural_value : (n : ℕ) → value_after 0 (of_natural n) ≡ n
+natural_value n = (is_numeral n).2
+
+-- ---- The first digit
+
+joined_start : (is : ℕ → Bool) (xs ys : List ℕ)
+    → is_empty xs ≡ false
+    → (is_empty (xs ++ ys) ≡ false) × (starts is (xs ++ ys) ≡ starts is xs)
+joined_start _ [] _ h = absurd (grind only h)
+joined_start _ (_ ∷ _) _ _ = (refl, refl)
+
+one_digit : (fuel n : ℕ) → n < 10 → digits_within fuel n ≡ [ digit n ]
+one_digit zero _ _ = refl
+one_digit (suc fuel) n h = grind only h
+
+first_digit : (fuel n : ℕ) → n ≤ fuel → 0 < n
+    → (is_empty (digits_within fuel n) ≡ false) × (starts (λ c. eqb c 48) (digits_within fuel n) ≡ false)
+first_digit zero n h k = absurd (omega only (h, k))
+first_digit (suc fuel) n h k =
+    let cases : (n < 10) ⊎ (10 ≤ n) = omega in
+    elim cases [
+      | inl small ↦ rw (one_digit (suc fuel) n small) (refl, grind only k)
+      | inr large ↦
+        let earlier = first_digit fuel (n / 10) (omega only (h, large)) (omega only large) in
+        let joined = joined_start (λ c. eqb c 48) (digits_within fuel (n / 10)) [ digit (n % 10) ] earlier.0 in
+        let long : ltb n 10 ≡ false = grind only large in
+        rw long (joined.0, joined.1 ∙ earlier.1)
+    ]
+
+no_zero : (text : List ℕ) → starts (λ c. eqb c 48) text ≡ false → has_leading_zero text ≡ false
+no_zero [] _ = refl
+no_zero (c ∷ rest) h = rw h refl
+
+pub natural_canonical : (n : ℕ) → (is_empty (of_natural n) ≡ false) × (has_leading_zero (of_natural n) ≡ false)
+natural_canonical zero = (refl, refl)
+natural_canonical (suc n) =
+    let it = first_digit (suc n) (suc n) omega omega in
+    (it.0, no_zero (of_natural (suc n)) it.1)
+
+-- ---- Back from the digits
+
+one_more : (earlier c : ℕ) → 0 < earlier → is_digit c ≡ true
+    → of_natural (earlier * 10 + (c - 48)) ≡ of_natural earlier ++ [ c ]
+one_more earlier c h k =
+    let n = earlier * 10 + (c - 48) in
+    let part : n / 10 ≡ earlier = grind only k in
+    let last : digit (n % 10) ≡ c = grind only k in
+    let long : ltb n 10 ≡ false = grind only h in
+    last_digit n ∙ rw (long, part, last) refl
+
+digits_after : (text : List ℕ) (earlier : ℕ)
+    → 0 < earlier
+    → all is_digit text ≡ true
+    → of_natural (value_after earlier text) ≡ of_natural earlier ++ text
+digits_after [] earlier _ _ = sym (append-nil (of_natural earlier))
+digits_after (c ∷ rest) earlier h k =
+    let is : is_digit c ≡ true = grind only k in
+    let others : all is_digit rest ≡ true = grind only k in
+    digits_after rest (earlier * 10 + (c - 48)) (omega only h) others
+      ∙ ap (λ it. it ++ rest) (one_more earlier c h is)
+      ∙ append_assoc (of_natural earlier) [ c ] rest
+
+pub canonical : (text : List ℕ)
+    → all is_digit text ≡ true
+    → is_empty text ≡ false
+    → has_leading_zero text ≡ false
+    → of_natural (value_after 0 text) ≡ text
+canonical [] _ h _ = absurd (grind only h)
+canonical (c ∷ rest) digits _ short = go (eqb c 48) refl
+  where
+    is : is_digit c ≡ true
+    is = grind only digits
+    others : all is_digit rest ≡ true
+    others = grind only digits
+    go : (b : Bool) → eqb c 48 ≡ b → of_natural (value_after 0 (c ∷ rest)) ≡ c ∷ rest
+    go true e = zero_first rest others short
+      where
+        zero_first : (rest : List ℕ) → all is_digit rest ≡ true → has_leading_zero (c ∷ rest) ≡ false
+            → of_natural (value_after 0 (c ∷ rest)) ≡ c ∷ rest
+        zero_first [] _ _ = grind only e
+        zero_first (_ ∷ _) k h = absurd (grind only (e, k, h))
+    go false e =
+        let first : of_natural (c - 48) ≡ [ c ] = one_digit (c - 48) (c - 48) (grind only is) ∙ grind only is in
+        ap (λ it. of_natural (value_after it rest)) (zero-add (c - 48))
+          ∙ digits_after rest (c - 48) (grind only (is, e)) others ∙ ap (λ it. it ++ rest) first
